@@ -92,13 +92,6 @@ export function SignInForm() {
           Apply for membership
         </Link>
       </p>
-
-      {process.env.NODE_ENV === "development" ? (
-        <p className="rounded-lg bg-muted px-3 py-2 text-center text-xs text-muted-foreground">
-          Dev: any email works. Use an email starting with{" "}
-          <span className="font-medium text-foreground">admin</span> to enter the admin console.
-        </p>
-      ) : null}
     </form>
   )
 }

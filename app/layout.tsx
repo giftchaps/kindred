@@ -20,7 +20,6 @@ export const metadata: Metadata = {
   title: 'Kindred — Private matchmaking for verified professionals',
   description:
     'A private matchmaking network connecting verified professionals looking for meaningful, serious relationships. No swiping. Curated introductions only.',
-  generator: 'v0.app',
 }
 
 export const viewport: Viewport = {
