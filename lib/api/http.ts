@@ -1,0 +1,55 @@
+import { API_BASE_URL } from './config'
+import { TOKEN_STORAGE_KEY } from './constants'
+
+export class ApiError extends Error {
+  status: number
+  code?: string
+  constructor(message: string, status: number, code?: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
+type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown }
+
+/** Thin fetch wrapper used by the REST service implementations.
+ *  The auth token is injected here so feature code never touches it. */
+export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { body, headers, ...rest } = options
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...rest,
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeader(),
+      ...headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: 'include',
+  })
+
+  if (!res.ok) {
+    let message = res.statusText
+    let code: string | undefined
+    try {
+      const data = await res.json()
+      message = data.message ?? data.detail ?? message
+      code = data.code
+    } catch {
+      /* ignore non-json errors */
+    }
+    if (res.status === 401) throw new ApiError('Unauthorized', 401, 'unauthorized')
+    throw new ApiError(message, res.status, code)
+  }
+
+  if (res.status === 204) return undefined as T
+  return (await res.json()) as T
+}
+
+function getAuthHeader(): Record<string, string> {
+  if (typeof window === 'undefined') return {}
+  const token = window.localStorage.getItem(TOKEN_STORAGE_KEY)
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
