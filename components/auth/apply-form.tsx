@@ -37,13 +37,24 @@ export function ApplyForm() {
     setLoading(true)
     try {
       const session = await services.auth.register({ email, password, phone: phone || undefined })
-      // Store partial session so middleware knows a user is in flight
       setSession(session)
-      setStep("verify")
+      // If Supabase returned a live token, email confirmation is disabled — go straight to onboarding.
+      // If token is empty, confirmation email was sent — show the check-inbox step.
+      if (session.token) {
+        toast({ title: "Account created", description: "Let's set up your profile.", variant: "success" })
+        router.push("/onboarding")
+      } else {
+        setStep("verify")
+      }
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : "Something went wrong creating your account. Please try again."
-      console.error("[SignUp Error]", errorMessage, err)
-      setError(errorMessage)
+      const msg = err instanceof Error ? err.message : ""
+      if (msg.toLowerCase().includes("rate limit") || msg.toLowerCase().includes("email rate")) {
+        setError("Too many signup attempts. Please wait a few minutes and try again, or use a different email address.")
+      } else if (msg.toLowerCase().includes("already registered") || msg.toLowerCase().includes("user already")) {
+        setError("An account with this email already exists. Try signing in instead.")
+      } else {
+        setError(msg || "Something went wrong creating your account. Please try again.")
+      }
     } finally {
       setLoading(false)
     }
