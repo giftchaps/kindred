@@ -1,4 +1,4 @@
-# PHASE 1 LIVE INTEGRATION TESTS
+﻿# PHASE 1 LIVE INTEGRATION TESTS
 # Tests the complete real Supabase + FastAPI integration
 
 $ErrorActionPreference = "Stop"
@@ -87,7 +87,7 @@ function Invoke-UpsertProfile {
     param([string]$Token, [object]$Payload)
     $r = Invoke-API -Method POST -Endpoint "/profile" -Token $Token -Body $Payload
     if ($r.StatusCode -eq 201) { return $r }
-    # Profile already exists — update instead
+    # Profile already exists - update instead
     return Invoke-API -Method PUT -Endpoint "/profile" -Token $Token -Body $Payload
 }
 
@@ -103,15 +103,19 @@ function Invoke-UpsertPreferences {
 # TEST 1: Backend health check
 # ============================================================================
 Write-Test "Backend health check"
-$r = Invoke-API -Method GET -Endpoint "/health"
-if ($r.StatusCode -eq 200 -and $r.Body.status -eq "ok") {
-    Write-Pass "Backend is healthy"
-} else {
-    Write-Fail "Backend health check failed (status: $($r.StatusCode))"
+try {
+    $healthResp = Invoke-RestMethod "http://localhost:8000/health" -ErrorAction Stop
+    if ($healthResp.status -eq "ok") {
+        Write-Pass "Backend is healthy"
+    } else {
+        Write-Fail "Backend health check returned unexpected body: $($healthResp | ConvertTo-Json -Compress)"
+    }
+} catch {
+    Write-Fail "Backend not reachable at http://localhost:8000/health - is the server running? Error: $_"
 }
 
 # ============================================================================
-# TEST 2: Supabase Auth login — User A
+# TEST 2: Supabase Auth login - User A
 # ============================================================================
 Write-Test "Supabase Auth login (User A)"
 Write-Step "Logging in as $USER_A_EMAIL"
@@ -121,7 +125,7 @@ if ($loginA.access_token) {
     $USER_A_UUID  = $loginA.user.id
     Write-Pass "User A logged in (UUID: $USER_A_UUID)"
 } else {
-    Write-Step "Login failed — attempting sign-up first"
+    Write-Step "Login failed - attempting sign-up first"
     $null = Invoke-SupabaseSignUp -Email $USER_A_EMAIL -Secret $USER_A_PASS
     $loginA = Invoke-SupabaseLogin -Email $USER_A_EMAIL -Secret $USER_A_PASS
     if ($loginA.access_token) {
@@ -134,7 +138,7 @@ if ($loginA.access_token) {
 }
 
 # ============================================================================
-# TEST 3: Supabase Auth login — User B
+# TEST 3: Supabase Auth login - User B
 # ============================================================================
 Write-Test "Supabase Auth login (User B)"
 Write-Step "Logging in as $USER_B_EMAIL"
@@ -144,7 +148,7 @@ if ($loginB.access_token) {
     $USER_B_UUID  = $loginB.user.id
     Write-Pass "User B logged in (UUID: $USER_B_UUID)"
 } else {
-    Write-Step "Login failed — attempting sign-up first"
+    Write-Step "Login failed - attempting sign-up first"
     $null = Invoke-SupabaseSignUp -Email $USER_B_EMAIL -Secret $USER_B_PASS
     $loginB = Invoke-SupabaseLogin -Email $USER_B_EMAIL -Secret $USER_B_PASS
     if ($loginB.access_token) {
@@ -157,18 +161,18 @@ if ($loginB.access_token) {
 }
 
 # ============================================================================
-# TEST 4: JWT verification — valid token
+# TEST 4: JWT verification - valid token
 # ============================================================================
 Write-Test "JWT verification with valid token (User A)"
 $r = Invoke-API -Method GET -Endpoint "/me" -Token $USER_A_TOKEN
 if ($r.StatusCode -eq 200 -and $r.Body.id -eq $USER_A_UUID) {
-    Write-Pass "Valid JWT accepted — user ID verified: $($r.Body.id)"
+    Write-Pass "Valid JWT accepted - user ID verified: $($r.Body.id)"
 } else {
     Write-Fail "JWT verification failed (status: $($r.StatusCode))"
 }
 
 # ============================================================================
-# TEST 5: JWT verification — missing token
+# TEST 5: JWT verification - missing token
 # ============================================================================
 Write-Test "JWT verification with missing token (should 401)"
 $r = Invoke-API -Method GET -Endpoint "/me"
@@ -179,7 +183,7 @@ if ($r.StatusCode -eq 401) {
 }
 
 # ============================================================================
-# TEST 6: JWT verification — malformed token
+# TEST 6: JWT verification - malformed token
 # ============================================================================
 Write-Test "JWT verification with malformed token (should 401)"
 $r = Invoke-API -Method GET -Endpoint "/me" -Token "not.a.jwt"
@@ -190,7 +194,7 @@ if ($r.StatusCode -eq 401) {
 }
 
 # ============================================================================
-# TEST 7: Profile upsert — User A
+# TEST 7: Profile upsert - User A
 # ============================================================================
 Write-Test "Profile upsert (User A)"
 $payload = @{
@@ -213,7 +217,7 @@ if (($r.StatusCode -eq 200 -or $r.StatusCode -eq 201) -and $r.Body.user_id -eq $
 }
 
 # ============================================================================
-# TEST 8: Profile upsert — User B
+# TEST 8: Profile upsert - User B
 # ============================================================================
 Write-Test "Profile upsert (User B)"
 $payload = @{
@@ -236,9 +240,9 @@ if (($r.StatusCode -eq 200 -or $r.StatusCode -eq 201) -and $r.Body.user_id -eq $
 }
 
 # ============================================================================
-# TEST 9: Profile read — User A (own profile)
+# TEST 9: Profile read - User A (own profile)
 # ============================================================================
-Write-Test "Profile read — User A (own profile)"
+Write-Test "Profile read - User A (own profile)"
 $r = Invoke-API -Method GET -Endpoint "/profile" -Token $USER_A_TOKEN
 if ($r.StatusCode -eq 200 -and $r.Body.first_name -eq "Alice") {
     Write-Pass "User A can read own profile"
@@ -247,19 +251,19 @@ if ($r.StatusCode -eq 200 -and $r.Body.first_name -eq "Alice") {
 }
 
 # ============================================================================
-# TEST 10: RLS isolation — User B cannot access User A's data
+# TEST 10: RLS isolation - User B cannot access User A's data
 # ============================================================================
-Write-Test "RLS isolation — User B reads own profile, not User A's"
+Write-Test "RLS isolation - User B reads own profile, not User A's"
 $rA = Invoke-API -Method GET -Endpoint "/profile" -Token $USER_A_TOKEN
 $rB = Invoke-API -Method GET -Endpoint "/profile" -Token $USER_B_TOKEN
 if ($rA.StatusCode -eq 200 -and $rB.StatusCode -eq 200 -and $rA.Body.user_id -ne $rB.Body.user_id) {
-    Write-Pass "RLS isolation confirmed — each user sees only their own profile"
+    Write-Pass "RLS isolation confirmed - each user sees only their own profile"
 } else {
     Write-Fail "RLS isolation test failed"
 }
 
 # ============================================================================
-# TEST 11: Preferences upsert — User A
+# TEST 11: Preferences upsert - User A
 # ============================================================================
 Write-Test "Preferences upsert (User A)"
 $payload = @{
@@ -277,7 +281,7 @@ if (($r.StatusCode -eq 200 -or $r.StatusCode -eq 201) -and $r.Body.user_id -eq $
 }
 
 # ============================================================================
-# TEST 12: Preferences read — User A
+# TEST 12: Preferences read - User A
 # ============================================================================
 Write-Test "Preferences read (User A)"
 $r = Invoke-API -Method GET -Endpoint "/preferences" -Token $USER_A_TOKEN
@@ -288,7 +292,7 @@ if ($r.StatusCode -eq 200 -and $r.Body.max_distance_km -eq 50) {
 }
 
 # ============================================================================
-# TEST 13: Preferences update — User A
+# TEST 13: Preferences update - User A
 # ============================================================================
 Write-Test "Preferences update (User A)"
 $r = Invoke-API -Method PUT -Endpoint "/preferences" -Token $USER_A_TOKEN -Body @{ max_distance_km = 75 }
@@ -304,15 +308,15 @@ if ($r.StatusCode -eq 200 -and $r.Body.max_distance_km -eq 75) {
 Write-Test "Attack vector: privilege escalation (is_admin injection)"
 $r = Invoke-API -Method PUT -Endpoint "/profile" -Token $USER_A_TOKEN -Body @{ first_name = "Alice"; is_admin = $true }
 if ($r.StatusCode -eq 422) {
-    Write-Pass "is_admin injection blocked (422 Unprocessable Entity — extra field rejected)"
+    Write-Pass "is_admin injection blocked (422 Unprocessable Entity - extra field rejected)"
 } elseif ($r.StatusCode -eq 200 -and $r.Body.PSObject.Properties.Name -notcontains "is_admin") {
-    Write-Pass "is_admin field silently ignored — not returned in response"
+    Write-Pass "is_admin field silently ignored - not returned in response"
 } else {
     Write-Fail "SECURITY ISSUE: unexpected response to is_admin injection (status: $($r.StatusCode))"
 }
 
 # ============================================================================
-# TEST 15: Profile update — User A
+# TEST 15: Profile update - User A
 # ============================================================================
 Write-Test "Profile update (User A)"
 $r = Invoke-API -Method PUT -Endpoint "/profile" -Token $USER_A_TOKEN -Body @{

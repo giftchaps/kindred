@@ -1,11 +1,12 @@
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Annotated, Any
 from functools import lru_cache
 
 import jwt
 import httpx
-from fastapi import Depends, HTTPException, Header, status
+from fastapi import HTTPException, Header, status
+from app.config import settings
 
 
 @dataclass
@@ -16,12 +17,10 @@ class AuthUser:
     role: str = "authenticated"
 
 
-# JWKS is cached indefinitely per process. A restart clears it, which is
-# correct — new keys take effect on next deploy.
 @lru_cache(maxsize=1)
-def _fetch_jwks() -> dict[str, Any]:
-    """Fetch Supabase JWKS and return the first (active) key."""
-    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+def _fetch_jwks() -> list[dict[str, Any]]:
+    """Fetch all Supabase JWKS keys (cached per process)."""
+    supabase_url = (settings.supabase_url or os.getenv("SUPABASE_URL", "")).rstrip("/")
     if not supabase_url:
         raise RuntimeError("SUPABASE_URL not configured")
 
@@ -33,23 +32,41 @@ def _fetch_jwks() -> dict[str, Any]:
             keys = jwks.get("keys", [])
             if not keys:
                 raise ValueError("No keys found in Supabase JWKS")
-            return keys[0]
+            return keys
     except Exception as exc:
         raise RuntimeError(f"Failed to fetch Supabase JWKS: {exc}") from exc
 
 
-def _get_public_key() -> Any:
-    """Return the RSA public key object from Supabase JWKS (cached)."""
+def _get_public_key(kid: str | None, alg: str) -> Any:
+    """Return the public key object for the given kid/alg from the cached JWKS."""
     try:
-        jwks_key = _fetch_jwks()
+        keys = _fetch_jwks()
     except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"error": {"code": "JWKS_ERROR", "message": str(exc)}},
         )
 
-    from jwt.algorithms import RSAAlgorithm
-    return RSAAlgorithm.from_jwk(jwks_key)
+    # Find matching key by kid; fall back to first key if kid not provided
+    jwks_key = keys[0]
+    if kid:
+        for k in keys:
+            if k.get("kid") == kid:
+                jwks_key = k
+                break
+
+    key_alg = jwks_key.get("alg", alg)
+    if key_alg.startswith("RS"):
+        from jwt.algorithms import RSAAlgorithm
+        return RSAAlgorithm.from_jwk(jwks_key)
+    elif key_alg.startswith("ES"):
+        from jwt.algorithms import ECAlgorithm
+        return ECAlgorithm.from_jwk(jwks_key)
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": {"code": "JWKS_ERROR", "message": f"Unsupported key algorithm: {key_alg}"}},
+        )
 
 
 async def get_authenticated_user(
@@ -57,14 +74,8 @@ async def get_authenticated_user(
 ) -> AuthUser:
     """Cryptographically verify the Supabase JWT and return the authenticated user.
 
-    Steps:
-    1. Validate Bearer token format.
-    2. Fetch Supabase JWKS (cached per process).
-    3. Verify RSA signature.
-    4. Validate expiration, issuer.
-    5. Extract user UUID from ``sub`` claim — this is the identity; never trust client input.
-    6. Return ``AuthUser`` carrying the raw token so route handlers can construct
-       a user-scoped database client for RLS enforcement.
+    Supports both RS256 and ES256 tokens (Supabase migrated to ES256).
+    Identity is always derived from the verified 'sub' claim — never client input.
     """
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
@@ -79,8 +90,6 @@ async def get_authenticated_user(
             detail={"error": {"code": "AUTH_REQUIRED", "message": "Empty Bearer token"}},
         )
 
-    # Pre-check: if the token isn't structurally a JWT at all, reject immediately
-    # without hitting the JWKS endpoint. Real JWTs have three dot-separated parts.
     parts = token.split(".")
     if len(parts) != 3:
         raise HTTPException(
@@ -88,20 +97,33 @@ async def get_authenticated_user(
             detail={"error": {"code": "INVALID_TOKEN", "message": "Malformed token"}},
         )
 
-    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    # Peek at the unverified header to extract kid and alg so we can select the right key
+    try:
+        unverified_header = jwt.get_unverified_header(token)
+    except jwt.DecodeError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error": {"code": "INVALID_TOKEN", "message": "Malformed token header"}},
+        )
+
+    token_kid = unverified_header.get("kid")
+    token_alg = unverified_header.get("alg", "ES256")
+
+    supabase_url = (settings.supabase_url or os.getenv("SUPABASE_URL", "")).rstrip("/")
     expected_issuer = f"{supabase_url}/auth/v1"
 
     try:
-        public_key = _get_public_key()
+        public_key = _get_public_key(token_kid, token_alg)
 
         decoded = jwt.decode(
             token,
             public_key,
-            algorithms=["RS256"],
+            algorithms=["RS256", "ES256"],
             issuer=expected_issuer,
             options={
                 "verify_exp": True,
                 "verify_iss": True,
+                "verify_aud": False,
                 "require": ["sub", "exp", "iss"],
             },
         )
@@ -136,7 +158,7 @@ async def get_authenticated_user(
         )
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": {"code": "TOKEN_ERROR", "message": "Token verification failed"}},
