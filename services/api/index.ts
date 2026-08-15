@@ -49,9 +49,68 @@ export const apiAuthService: AuthService = {
   },
 }
 
+// Serialize camelCase Profile fields → snake_case backend fields.
+// Only maps fields that the backend ProfileUpdate schema accepts.
+function serializeProfile(patch: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {}
+  if (patch.firstName !== undefined)            out.first_name = patch.firstName
+  if (patch.lastName !== undefined)             out.last_name = patch.lastName
+  if (patch.dateOfBirth !== undefined)          out.date_of_birth = patch.dateOfBirth
+  if (patch.gender !== undefined)               out.gender = patch.gender
+  if (patch.nationality !== undefined)          out.nationality = patch.nationality
+  if (patch.languages !== undefined)            out.languages = patch.languages
+  if (patch.about !== undefined)                out.about = patch.about
+  if (patch.interests !== undefined)            out.interests = patch.interests
+  if (patch.values !== undefined)               out.values = patch.values
+  if (patch.family !== undefined)               out.family = patch.family
+  if (patch.relationshipIntention !== undefined) out.relationship_intention = patch.relationshipIntention
+  // location nested → flat
+  if (patch.location !== undefined) {
+    if (patch.location.country !== undefined)   out.country = patch.location.country
+    if (patch.location.city !== undefined)       out.city = patch.location.city
+    if (patch.location.suburb !== undefined)     out.suburb = patch.location.suburb
+  }
+  // top-level country/city (when passed flat already)
+  if (patch.country !== undefined)              out.country = patch.country
+  if (patch.city !== undefined)                 out.city = patch.city
+  // professional sub-object
+  if (patch.professional !== undefined) {
+    const p = patch.professional
+    const prof: Record<string, any> = {}
+    if (p.profession !== undefined)       prof.profession = p.profession
+    if (p.industry !== undefined)         prof.industry = p.industry
+    if (p.education !== undefined)        prof.education = p.education
+    if (p.careerLevel !== undefined)      prof.career_level = p.careerLevel
+    if (p.career_level !== undefined)     prof.career_level = p.career_level
+    if (p.employer !== undefined)         prof.employer = p.employer
+    if (p.employerPublic !== undefined)   prof.employer_public = p.employerPublic
+    if (p.employer_public !== undefined)  prof.employer_public = p.employer_public
+    if (p.linkedinUrl !== undefined)      prof.linkedin_url = p.linkedinUrl
+    if (p.yearsExperience !== undefined)  prof.years_experience = p.yearsExperience
+    out.professional = prof
+  }
+  return out
+}
+
+// Serialize camelCase Preferences fields → snake_case backend fields.
+function serializePreferences(patch: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {}
+  if (patch.ageRange !== undefined)              out.age_range = patch.ageRange
+  if (patch.age_range !== undefined)             out.age_range = patch.age_range
+  if (patch.genderPreference !== undefined)      out.gender_preference = patch.genderPreference
+  if (patch.gender_preference !== undefined)     out.gender_preference = patch.gender_preference
+  if (patch.relationshipIntention !== undefined) out.relationship_intention = patch.relationshipIntention
+  if (patch.relationship_intention !== undefined) out.relationship_intention = patch.relationship_intention
+  if (patch.maxDistanceKm !== undefined)         out.max_distance_km = patch.maxDistanceKm
+  if (patch.max_distance_km !== undefined)       out.max_distance_km = patch.max_distance_km
+  if (patch.geographicMode !== undefined)        out.geographic_mode = patch.geographicMode
+  if (patch.geographic_mode !== undefined)       out.geographic_mode = patch.geographic_mode
+  return out
+}
+
 export const apiProfileService: ProfileService = {
   get: () => apiFetch(endpoints.profile.get),
-  update: (patch) => apiFetch(endpoints.profile.update, { method: 'PUT', body: patch }),
+  update: (patch) => apiFetch(endpoints.profile.update, { method: 'PUT', body: serializeProfile(patch as any) }),
   uploadPhoto: async (file) => {
     const form = new FormData()
     form.append('file', file)
@@ -62,7 +121,7 @@ export const apiProfileService: ProfileService = {
 
 export const apiPreferenceService: PreferenceService = {
   get: () => apiFetch(endpoints.preferences.get),
-  update: (patch) => apiFetch(endpoints.preferences.update, { method: 'PUT', body: patch }),
+  update: (patch) => apiFetch(endpoints.preferences.update, { method: 'PUT', body: serializePreferences(patch as any) }),
 }
 
 export const apiVerificationService: VerificationService = {
