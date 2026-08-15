@@ -18,6 +18,15 @@ function getSessionCookieValue(request: NextRequest) {
   }
 }
 
+function hasSupabaseSession(request: NextRequest): boolean {
+  // Supabase SSR sets sb-<project>-auth-token cookies after exchangeCodeForSession.
+  // Accept either our kindred_session cookie or a valid Supabase session cookie.
+  for (const [name] of request.cookies) {
+    if (name.startsWith('sb-') && name.endsWith('-auth-token')) return true
+  }
+  return false
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
@@ -33,13 +42,17 @@ export function middleware(request: NextRequest) {
   const session = getSessionCookieValue(request)
   const isAdminRoute = pathname.startsWith('/admin')
 
-  if (!session || !session.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) {
+  const isAuthenticated =
+    hasSupabaseSession(request) ||
+    (session && session.expiresAt && new Date(session.expiresAt).getTime() > Date.now())
+
+  if (!isAuthenticated) {
     const signIn = new URL('/sign-in', request.url)
     signIn.searchParams.set('next', pathname)
     return isAdminRoute ? NextResponse.redirect(new URL('/sign-in', request.url)) : NextResponse.redirect(signIn)
   }
 
-  if (isAdminRoute && session.role !== 'admin') {
+  if (isAdminRoute && session?.role !== 'admin') {
     return NextResponse.redirect(new URL('/app', request.url))
   }
 

@@ -3,12 +3,11 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Loader2, Mail, ArrowLeft } from "lucide-react"
+import { Loader2, Mail, ArrowLeft, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
-import { OtpInput } from "@/components/auth/otp-input"
 import { services } from "@/services"
 import { useSession } from "@/lib/session"
 import { toast } from "@/components/ui/toast"
@@ -26,9 +25,7 @@ export function ApplyForm() {
   const [agree, setAgree] = React.useState(false)
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
-
-  const [code, setCode] = React.useState("")
-  const [resent, setResent] = React.useState(false)
+  const [checking, setChecking] = React.useState(false)
 
   async function submitAccount(e: React.FormEvent) {
     e.preventDefault()
@@ -40,8 +37,8 @@ export function ApplyForm() {
     setLoading(true)
     try {
       const session = await services.auth.register({ email, password, phone: phone || undefined })
+      // Store partial session so middleware knows a user is in flight
       setSession(session)
-      await services.auth.requestOtp("email")
       setStep("verify")
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Something went wrong creating your account. Please try again."
@@ -52,50 +49,46 @@ export function ApplyForm() {
     }
   }
 
-  async function submitVerify(e: React.FormEvent) {
-    e.preventDefault()
+  // Poll Supabase for a confirmed session after the user clicks the email link.
+  async function checkConfirmed() {
+    setChecking(true)
     setError(null)
-    if (code.length !== 6) return setError("Enter the 6-digit code we emailed you.")
-    setLoading(true)
     try {
-      await services.auth.verifyOtp("email", code)
       await refresh()
-      toast({ title: "Email verified", description: "Let's set up your profile.", variant: "success" })
-      router.push("/onboarding")
+      const s = await services.auth.getSession()
+      if (s?.user.emailVerified) {
+        toast({ title: "Email verified", description: "Let's set up your profile.", variant: "success" })
+        router.push("/onboarding")
+      } else {
+        setError("Email not confirmed yet — please click the link in your inbox, then try again.")
+      }
     } catch {
-      setError("That code doesn't look right. Please try again.")
+      setError("Could not check confirmation status. Please try again.")
     } finally {
-      setLoading(false)
+      setChecking(false)
     }
-  }
-
-  async function resend() {
-    await services.auth.requestOtp("email")
-    setResent(true)
-    toast({ title: "Code resent", description: `We sent a new code to ${email}.`, variant: "info" })
-    setTimeout(() => setResent(false), 4000)
   }
 
   if (step === "verify") {
     return (
-      <form onSubmit={submitVerify} className="flex flex-col gap-6" noValidate>
-        <div className="flex items-center gap-3 rounded-xl border border-border bg-card p-4">
-          <span className="inline-flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
+      <div className="flex flex-col gap-6">
+        <div className="flex items-start gap-3 rounded-xl border border-border bg-card p-4">
+          <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <Mail className="size-5" />
           </span>
           <div className="text-sm">
             <p className="font-medium text-card-foreground">Check your inbox</p>
             <p className="text-muted-foreground">
-              We sent a 6-digit code to <span className="text-foreground">{email}</span>
+              We sent a confirmation link to{" "}
+              <span className="font-medium text-foreground">{email}</span>.
+              Click the link in that email to verify your account.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-col gap-3">
-          <Label>Verification code</Label>
-          <OtpInput value={code} onChange={setCode} disabled={loading} />
-          <p className="text-xs text-muted-foreground">Demo: enter any 6 digits to continue.</p>
-        </div>
+        <p className="text-sm text-muted-foreground">
+          After clicking the link in your email, come back here and press the button below.
+        </p>
 
         {error ? (
           <p role="alert" className="text-sm text-destructive">
@@ -103,9 +96,9 @@ export function ApplyForm() {
           </p>
         ) : null}
 
-        <Button type="submit" className="h-11" disabled={loading}>
-          {loading ? <Loader2 className="size-4 animate-spin" /> : null}
-          Verify &amp; continue
+        <Button type="button" className="h-11" onClick={checkConfirmed} disabled={checking}>
+          {checking ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+          I&apos;ve confirmed my email
         </Button>
 
         <div className="flex items-center justify-between text-sm">
@@ -116,16 +109,9 @@ export function ApplyForm() {
           >
             <ArrowLeft className="size-3.5" /> Back
           </button>
-          <button
-            type="button"
-            onClick={resend}
-            disabled={resent}
-            className="text-primary underline-offset-4 hover:underline disabled:opacity-50"
-          >
-            {resent ? "Code sent" : "Resend code"}
-          </button>
+          <p className="text-xs text-muted-foreground">Didn&apos;t receive it? Check your spam folder.</p>
         </div>
-      </form>
+      </div>
     )
   }
 

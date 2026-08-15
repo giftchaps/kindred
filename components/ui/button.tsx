@@ -44,12 +44,20 @@ function Button({
   className,
   variant = 'default',
   size = 'default',
+  nativeButton,
+  render,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  // When a render prop is provided (e.g. render={<Link>}), the element is
+  // not a native <button>, so nativeButton must be false to avoid the Base UI
+  // accessibility invariant. Callers don't need to set this manually.
+  const resolvedNativeButton = nativeButton ?? (render === undefined)
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      nativeButton={resolvedNativeButton}
+      render={render}
       {...props}
     />
   )

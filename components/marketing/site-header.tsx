@@ -50,10 +50,10 @@ export function SiteHeader() {
         </nav>
 
         <div className="hidden items-center gap-3 md:flex">
-          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/sign-in" />}>
+          <Button variant="ghost" size="sm" render={<Link href="/sign-in" />}>
             Sign in
           </Button>
-          <Button size="sm" nativeButton={false} render={<Link href="/apply" />}>
+          <Button size="sm" render={<Link href="/apply" />}>
             Apply for membership
           </Button>
         </div>
@@ -83,10 +83,10 @@ export function SiteHeader() {
               </a>
             ))}
             <div className="mt-2 flex flex-col gap-2">
-              <Button variant="outline" nativeButton={false} render={<Link href="/sign-in" />}>
+              <Button variant="outline" render={<Link href="/sign-in" />}>
                 Sign in
               </Button>
-              <Button nativeButton={false} render={<Link href="/apply" />}>Apply for membership</Button>
+              <Button render={<Link href="/apply" />}>Apply for membership</Button>
             </div>
           </nav>
         </div>

@@ -3,7 +3,9 @@ import type { NextRequest } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 
 // Supabase redirects here after email confirmation (PKCE flow sends ?code=...).
-// We exchange the code for a session, then send the user to onboarding.
+// exchangeCodeForSession sets the sb-* auth cookies via the SSR client,
+// then we redirect to /onboarding which the middleware will allow through
+// because hasSupabaseSession() detects the sb-* cookie.
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url)
   const code = searchParams.get('code')
@@ -17,6 +19,5 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // If no code or exchange failed, send to sign-in with an error hint
   return NextResponse.redirect(new URL('/sign-in?error=confirmation_failed', origin))
 }
