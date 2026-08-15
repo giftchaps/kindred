@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { Menu, X } from "lucide-react"
 import { Logo } from "@/components/logo"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 const links = [
@@ -50,12 +50,12 @@ export function SiteHeader() {
         </nav>
 
         <div className="hidden items-center gap-3 md:flex">
-          <Button variant="ghost" size="sm" render={<Link href="/sign-in" />}>
+          <Link href="/sign-in" className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}>
             Sign in
-          </Button>
-          <Button size="sm" render={<Link href="/apply" />}>
+          </Link>
+          <Link href="/apply" className={cn(buttonVariants({ size: "sm" }))}>
             Apply for membership
-          </Button>
+          </Link>
         </div>
 
         <button
@@ -83,10 +83,10 @@ export function SiteHeader() {
               </a>
             ))}
             <div className="mt-2 flex flex-col gap-2">
-              <Button variant="outline" render={<Link href="/sign-in" />}>
+              <Link href="/sign-in" className={cn(buttonVariants({ variant: "outline" }))}>
                 Sign in
-              </Button>
-              <Button render={<Link href="/apply" />}>Apply for membership</Button>
+              </Link>
+              <Link href="/apply" className={cn(buttonVariants())}>Apply for membership</Link>
             </div>
           </nav>
         </div>

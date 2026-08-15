@@ -12,7 +12,7 @@ import { MatchCard } from "@/components/app/match-card"
 import { CompatibilityRing } from "@/components/app/compatibility-ring"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Tabs } from "@/components/ui/tabs"
 import type { Match } from "@/types"
 
@@ -143,13 +143,13 @@ function ConnectionCard({ match }: { match: Match }) {
             Mutual interest
           </Badge>
         </div>
-        <Button
-          className="w-full"
-          render={<Link href={match.conversationId ? `/app/messages?c=${match.conversationId}` : "/app/messages"} />}
+        <Link
+          href={match.conversationId ? `/app/messages?c=${match.conversationId}` : "/app/messages"}
+          className={buttonVariants({ className: "w-full" })}
         >
           <MessageCircle className="size-4" />
           Open conversation
-        </Button>
+        </Link>
       </CardContent>
     </Card>
   )

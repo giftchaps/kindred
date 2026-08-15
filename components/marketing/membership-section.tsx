@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { Check } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 const tiers = [
@@ -97,13 +97,12 @@ export function MembershipSection() {
                 ))}
               </ul>
 
-              <Button
-                className="mt-7 h-11"
-                variant={tier.featured ? "default" : "outline"}
-                render={<Link href="/apply" />}
+              <Link
+                href="/apply"
+                className={cn(buttonVariants({ variant: tier.featured ? "default" : "outline" }), "mt-7 h-11")}
               >
                 {tier.cta}
-              </Button>
+              </Link>
             </div>
           ))}
         </div>

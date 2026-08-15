@@ -1,7 +1,8 @@
 import Link from "next/link"
 import Image from "next/image"
 import { ShieldCheck, Star } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 
 export function Hero() {
   return (
@@ -24,21 +25,18 @@ export function Hero() {
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <Button
-              size="lg"
-              className="h-12 px-7 text-[0.95rem]"
-              render={<Link href="/apply" />}
+            <Link
+              href="/apply"
+              className={cn(buttonVariants({ size: "lg" }), "h-12 px-7 text-[0.95rem]")}
             >
               Apply for membership
-            </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              className="h-12 px-7 text-[0.95rem]"
-              render={<Link href="/#how" />}
+            </Link>
+            <Link
+              href="/#how"
+              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-12 px-7 text-[0.95rem]")}
             >
               See how it works
-            </Button>
+            </Link>
           </div>
 
           <div className="mt-10 flex flex-wrap items-center gap-x-8 gap-y-4">

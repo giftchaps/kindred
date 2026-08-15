@@ -20,7 +20,7 @@ import {
 import { useMatch } from "@/lib/hooks"
 import { services } from "@/services"
 import { toast } from "@/components/ui/toast"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { CompatibilityRing } from "@/components/app/compatibility-ring"
@@ -94,14 +94,13 @@ export default function MatchDetailPage({ params }: { params: Promise<{ id: stri
             </p>
           </div>
           {match.conversationId && (
-            <Button
-              size="sm"
-              className="ml-auto shrink-0"
-              render={<Link href={`/app/messages?c=${match.conversationId}`} />}
+            <Link
+              href={`/app/messages?c=${match.conversationId}`}
+              className={buttonVariants({ size: "sm", className: "ml-auto shrink-0" })}
             >
               <MessageCircle className="size-4" />
               Message
-            </Button>
+            </Link>
           )}
         </div>
       )}

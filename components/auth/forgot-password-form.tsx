@@ -3,7 +3,8 @@
 import * as React from "react"
 import Link from "next/link"
 import { Loader2, MailCheck, ArrowLeft } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { services } from "@/services"
@@ -40,9 +41,9 @@ export function ForgotPasswordForm() {
             </p>
           </div>
         </div>
-        <Button variant="outline" className="h-11" render={<Link href="/sign-in" />}>
+        <Link href="/sign-in" className={cn(buttonVariants({ variant: "outline" }), "h-11")}>
           Back to sign in
-        </Button>
+        </Link>
       </div>
     )
   }

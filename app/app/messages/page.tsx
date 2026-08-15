@@ -10,7 +10,7 @@ import { Send, ArrowLeft, CalendarHeart, ShieldAlert } from "lucide-react"
 import { useConversations, useMessages } from "@/lib/hooks"
 import { useSession } from "@/lib/session"
 import { services } from "@/services"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { Conversation } from "@/types"
 
@@ -161,14 +161,13 @@ function Thread({ conversation, onBack }: { conversation: Conversation; onBack: 
           <p className="font-medium text-foreground">{conversation.participant.firstName}</p>
           <p className="text-xs text-muted-foreground">{conversation.participant.professionDisplay}</p>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          render={<Link href={`/app/dates?match=${conversation.matchId}`} />}
+        <Link
+          href={`/app/dates?match=${conversation.matchId}`}
+          className={buttonVariants({ size: "sm", variant: "outline" })}
         >
           <CalendarHeart className="size-4" />
           Plan a date
-        </Button>
+        </Link>
       </div>
 
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto bg-background/40 p-4">

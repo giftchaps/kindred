@@ -5,7 +5,8 @@ import Image from "next/image"
 import Link from "next/link"
 import { MessageCircle, User } from "lucide-react"
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogBody, DialogFooter } from "@/components/ui/dialog"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import type { Match } from "@/types"
 
 interface MutualMatchModalProps {
@@ -53,26 +54,22 @@ export function MutualMatchModal({ match, open, onClose }: MutualMatchModalProps
       </DialogBody>
 
       <DialogFooter className="flex-col gap-2 sm:flex-row">
-        <Button
-          variant="outline"
-          className="w-full sm:w-auto bg-transparent"
-          render={<Link href={`/app/matches/${match.id}`} onClick={onClose} />}
+        <Link
+          href={`/app/matches/${match.id}`}
+          onClick={onClose}
+          className={cn(buttonVariants({ variant: "outline" }), "w-full sm:w-auto bg-transparent")}
         >
           <User className="size-4" />
           View profile
-        </Button>
-        <Button
-          className="w-full sm:w-auto"
-          render={
-            <Link
-              href={match.conversationId ? `/app/messages?c=${match.conversationId}` : "/app/messages"}
-              onClick={onClose}
-            />
-          }
+        </Link>
+        <Link
+          href={match.conversationId ? `/app/messages?c=${match.conversationId}` : "/app/messages"}
+          onClick={onClose}
+          className={cn(buttonVariants(), "w-full sm:w-auto")}
         >
           <MessageCircle className="size-4" />
           Start conversation
-        </Button>
+        </Link>
       </DialogFooter>
     </Dialog>
   )
