@@ -1,5 +1,5 @@
 import { API_BASE_URL } from './config'
-import { TOKEN_STORAGE_KEY } from './constants'
+import { createClient } from '@/lib/supabase/client'
 
 export class ApiError extends Error {
   status: number
@@ -15,7 +15,8 @@ export class ApiError extends Error {
 type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown }
 
 /** Thin fetch wrapper used by the REST service implementations.
- *  The auth token is injected here so feature code never touches it. */
+ *  The Supabase JWT token is injected here so feature code never touches it.
+ *  Ensures all authenticated FastAPI requests carry the user's JWT for RLS enforcement. */
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, headers, ...rest } = options
 
@@ -23,7 +24,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     ...rest,
     headers: {
       'Content-Type': 'application/json',
-      ...getAuthHeader(),
+      ...await getAuthHeader(),
       ...headers,
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -48,8 +49,18 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   return (await res.json()) as T
 }
 
-function getAuthHeader(): Record<string, string> {
+async function getAuthHeader(): Promise<Record<string, string>> {
   if (typeof window === 'undefined') return {}
-  const token = window.localStorage.getItem(TOKEN_STORAGE_KEY)
-  return token ? { Authorization: `Bearer ${token}` } : {}
+  
+  try {
+    const supabase = createClient()
+    const { data, error } = await supabase.auth.getSession()
+    
+    if (error || !data.session?.access_token) return {}
+    
+    return { Authorization: `Bearer ${data.session.access_token}` }
+  } catch {
+    return {}
+  }
 }
+

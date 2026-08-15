@@ -1,82 +1,365 @@
 # Frontend ↔ Backend Integration Contract
 
-This document maps every frontend feature to its service abstraction, the REST endpoint it expects, the request/response shape, and the auth requirement. The FastAPI backend must satisfy every entry here exactly.
+This document maps every frontend feature to its service abstraction, the REST endpoint it expects, the request/response shape, and the auth requirement. 
 
-All endpoints are prefixed with `/api/v1` (configured in `lib/api/config.ts` via `NEXT_PUBLIC_API_BASE_URL`).
+**Phase 1 Implementation:**
+- **Authentication**: Supabase Auth (not FastAPI endpoints)
+- **Data APIs**: FastAPI at `{NEXT_PUBLIC_API_BASE_URL}/api/v1`
 
 ---
 
 ## Auth requirements legend
 - **Public** — no token required
+- **Supabase Auth** — Handled by Supabase, not FastAPI
 - **Bearer** — `Authorization: Bearer <jwt>` header required (injected by `apiFetch`)
-- **Admin** — Bearer + `role == "admin"` check in backend
+- **Bearer + RLS** — Bearer token + database RLS enforces user ownership
 
 ---
 
-## 1. Authentication  (`services/auth`)
+## 1. Authentication (Supabase Auth — Not FastAPI)
 
-| Method | Endpoint | Auth | Request body | Response |
-|--------|----------|------|-------------|----------|
-| POST | `/auth/register` | Public | `{ email, password, phone? }` | `AuthSession` |
-| POST | `/auth/login` | Public | `{ email, password }` | `AuthSession` |
-| POST | `/auth/logout` | Bearer | — | 204 |
-| GET | `/auth/session` | Bearer | — | `AuthSession \| null` |
-| POST | `/auth/forgot-password` | Public | `{ email }` | 204 |
-| POST | `/auth/request-otp` | Bearer | `{ channel: "email" \| "phone" }` | 204 |
-| POST | `/auth/verify-email` | Bearer | `{ code }` | `User` |
-| POST | `/auth/verify-phone` | Bearer | `{ code }` | `User` |
+Authentication is handled entirely by Supabase Auth, not FastAPI endpoints.
 
-**`AuthSession` shape:**
-```ts
+**Implementation:**
+- Frontend uses `@supabase/ssr` and `@supabase/supabase-js`
+- Auth flows: `lib/supabase/auth.ts`
+- No FastAPI endpoints for auth
+- Session automatically managed by Supabase SDK
+
+**Operations:**
+| Operation | Client Method | Details |
+|-----------|--------------|---------|
+| Register | `supabase.auth.signUp({ email, password })` | Creates user in Supabase Auth |
+| Login | `supabase.auth.signInWithPassword({ email, password })` | Returns session + JWT |
+| Logout | `supabase.auth.signOut()` | Clears session |
+| Get Session | `supabase.auth.getSession()` | Returns current session or null |
+| Forgot Password | `supabase.auth.resetPasswordForEmail(email)` | Sends password reset email |
+| Verify Email OTP | `supabase.auth.verifyOtp(...)` | Verifies email confirmation code |
+| Verify Phone OTP | `supabase.auth.verifyOtp(...)` | Verifies SMS confirmation code |
+
+**JWT Details:**
+- **Header**: `Authorization: Bearer <access_token>`
+- **Token Type**: RS256 (RSA signed)
+- **Payload Contains**:
+  - `sub` — User UUID (from `auth.users.id`)
+  - `email` — User email
+  - `aud` — Audience (authenticated)
+  - `iss` — Issuer (Supabase project)
+  - `exp` — Expiration timestamp
+
+**FastAPI JWT Verification:**
+- Fetches Supabase JWKS from `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`
+- Verifies RSA signature using public key
+- Validates expiration, issuer, claims
+- Extracts user UUID from `sub` claim
+- Rejects forged, expired, or invalid tokens
+
+---
+
+## 2. Current User (`/api/v1/me`)
+
+| Method | Endpoint | Auth | Response |
+|--------|----------|------|----------|
+| GET | `/api/v1/me` | Bearer | `{ id, email, role }` |
+
+**Details:**
+- Returns authenticated user's basic information
+- Identity derived from JWT `sub` claim (cannot be overridden by client)
+- No request parameters (uses authenticated user only)
+- Role is "authenticated" for ordinary users, "admin" for admins
+
+**Example Response:**
+```json
 {
-  user: User         // see types/index.ts
-  token: string      // JWT
-  expiresAt: string  // ISO date
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "email": "user@example.com",
+  "role": "authenticated"
 }
 ```
 
-Cookie: backend should also set `kindred_session=<opaque>; HttpOnly; Secure; SameSite=Lax` so the Next.js middleware can check authentication without reading localStorage.
+---
+
+## 3. Profile (`/api/v1/profile`)
+
+| Method | Endpoint | Auth | Request | Response |
+|--------|----------|------|---------|----------|
+| GET | `/api/v1/profile` | Bearer + RLS | — | `Profile` |
+| PUT | `/api/v1/profile` | Bearer + RLS | `ProfileUpdate` | `Profile` |
+
+**Details:**
+- Only the authenticated user's profile can be accessed/modified
+- RLS enforces ownership at database level
+- User cannot modify privileged fields (is_admin, verification_status, etc.)
+- Returns 404 if profile doesn't exist
+
+**`Profile` Response Schema:**
+```ts
+{
+  id: string                  // UUID
+  user_id: string            // UUID (authenticated user)
+  first_name: string
+  last_name: string
+  date_of_birth: string      // YYYY-MM-DD
+  gender: "woman" | "man" | "non_binary"
+  nationality: string
+  country: string
+  city: string
+  suburb: string
+  languages: string[]
+  about: string
+  relationship_intention: "serious" | "marriage" | "open_to_marriage" | "companionship" | "undecided"
+  family: {
+    has_children?: boolean
+    wants_children?: "yes" | "no" | "open" | "undecided"
+  }
+  lifestyle: {
+    religion?: string
+    smoking?: "never" | "occasionally" | "often"
+    drinking?: "never" | "occasionally" | "often"
+  }
+  values: string[]
+  interests: string[]
+  personality: object        // Arbitrary personality traits
+  photos: string[]           // Photo URLs
+  professional: {
+    profession?: string
+    industry?: string
+    education?: string
+    career_level?: string
+    employer?: string
+    employer_public?: boolean
+  }
+  completeness: number       // 0-100 percentage
+}
+```
+
+**`ProfileUpdate` Request Schema:**
+```ts
+{
+  first_name?: string
+  last_name?: string
+  date_of_birth?: string
+  gender?: string
+  nationality?: string
+  country?: string
+  city?: string
+  suburb?: string
+  languages?: string[]
+  about?: string
+  relationship_intention?: string
+  family?: object
+  lifestyle?: object
+  values?: string[]
+  interests?: string[]
+  personality?: object
+  photos?: string[]
+  professional?: {
+    profession?: string
+    industry?: string
+    education?: string
+    career_level?: string
+    employer?: string
+    employer_public?: boolean
+  }
+  completeness?: number
+}
+```
+
+**Security:**
+- Cannot set `is_admin`, `verification_status`, `trust_score`, or other privileged fields
+- Pydantic schema explicitly lists allowed fields
+- Database schema doesn't include privileged columns
+- RLS ensures user can only update their own profile
+
+**Persistence:**
+- Stored in Supabase PostgreSQL `profiles` table
+- Survives logout, browser refresh, application restart
+- Auditable via `created_at` and `updated_at` timestamps
 
 ---
 
-## 2. Profile  (`services/profile`)
+## 4. Professional Profile
 
-| Method | Endpoint | Auth | Request body | Response |
-|--------|----------|------|-------------|----------|
-| GET | `/profile` | Bearer | — | `Profile` |
-| PUT | `/profile` | Bearer | `Partial<Profile>` | `Profile` |
-| POST | `/profile/photos` | Bearer | `multipart/form-data` (field: `file`) | `{ url: string }` |
+Professional profile information is embedded in the main `Profile` under the `professional` field.
 
-`Profile` includes: `firstName`, `lastName`, `dateOfBirth`, `gender`, `location`, `bio`, `photos`, `professional`, `family`, `personality`, `values`, `intentions`, `lifestyle`.
+A separate `professional_profiles` table exists for future use but is not currently exposed via API.
 
 ---
 
-## 3. Preferences  (`services/preferences`)
+## 5. Preferences (`/api/v1/preferences`)
 
-| Method | Endpoint | Auth | Request body | Response |
-|--------|----------|------|-------------|----------|
-| GET | `/preferences` | Bearer | — | `Preferences` |
-| PUT | `/preferences` | Bearer | `Partial<Preferences>` | `Preferences` |
+| Method | Endpoint | Auth | Request | Response |
+|--------|----------|------|---------|----------|
+| GET | `/api/v1/preferences` | Bearer + RLS | — | `Preferences` |
+| PUT | `/api/v1/preferences` | Bearer + RLS | `PreferencesUpdate` | `Preferences` |
 
-`Preferences` includes: age range, location radius, profession filters, lifestyle requirements, dealbreakers.
+**Details:**
+- Only authenticated user's preferences can be accessed/modified
+- RLS enforces ownership
+- User cannot modify privileged fields
+- Returns 404 if preferences don't exist
+
+**`Preferences` Response Schema:**
+```ts
+{
+  id: string
+  user_id: string           // Authenticated user UUID
+  age_range: [number, number]              // [min, max]
+  gender_preference: string[]              // "woman", "man", "non_binary"
+  relationship_intention: string[]         // Must match Profile values
+  max_distance_km: number
+  geographic_mode: "local" | "countrywide" | "diaspora" | "relocation"
+  nationality?: object                      // Preferences
+  religion?: object
+  education?: object
+  profession?: object
+  lifestyle?: object
+  family_plans?: object
+  children?: object
+  smoking?: object
+  drinking?: object
+  values?: object
+}
+```
+
+**`PreferencesUpdate` Request Schema:**
+```ts
+{
+  age_range?: [number, number]
+  gender_preference?: string[]
+  relationship_intention?: string[]
+  max_distance_km?: number
+  geographic_mode?: string
+  nationality?: object
+  religion?: object
+  education?: object
+  profession?: object
+  lifestyle?: object
+  family_plans?: object
+  children?: object
+  smoking?: object
+  drinking?: object
+  values?: object
+}
+```
+
+**Security:**
+- Cannot set privileged fields
+- RLS: user can only see/modify own preferences
+- Database constraints: unique(user_id) ensures one preference set per user
 
 ---
 
-## 4. Verification  (`services/verification`)
+## 6. Verification (Future Phase)
 
-| Method | Endpoint | Auth | Request body | Response |
-|--------|----------|------|-------------|----------|
-| GET | `/verification` | Bearer | — | `VerificationItem[]` |
-| GET | `/verification/summary` | Bearer | — | `VerificationSummary` |
-| POST | `/verification/start` | Bearer | `{ layer, method? }` | `VerificationItem` |
+Not implemented in Phase 1. Verification flows (email, phone, identity, profession) are defined but not yet wired to backend.
 
-**Layers:** `email`, `phone`, `identity`, `profession`  
-**Methods (profession):** `linkedin`, `company_email`, `payslip`, `license`  
-**Status values:** `not_started`, `started`, `pending`, `verified`, `needs_info`, `rejected`
+**Planned Endpoints:**
+- `GET /api/v1/verification` — Current verification state
+- `POST /api/v1/verification/start` — Start verification process
+- (Will use Supabase service-role key for verification provider integration)
 
 ---
 
-## 5. Matching  (`services/matching`)
+## 7. Matching (Future Phase)
+
+Not implemented in Phase 1.
+
+---
+
+## CORS Configuration
+
+FastAPI allows requests from:
+- **Development**: `http://localhost:3000`
+- **Production**: Configured via `FRONTEND_URL` environment variable
+
+No requests from other origins are accepted.
+
+---
+
+## Error Response Format
+
+All errors follow this format:
+
+```json
+{
+  "detail": {
+    "error": {
+      "code": "ERROR_CODE",
+      "message": "Human-readable message"
+    }
+  }
+}
+```
+
+**Common Codes:**
+- `AUTH_REQUIRED` — No JWT provided (401)
+- `INVALID_TOKEN` — Token failed verification (401)
+- `NOT_FOUND` — Resource not found (404)
+- `INVALID_PAYLOAD` — Request validation failed (400)
+- `DATABASE_ERROR` — Database operation failed (500)
+
+---
+
+## Testing Integration
+
+**Manual**: Follow [PHASE1_MANUAL_TEST_GUIDE.md](./PHASE1_MANUAL_TEST_GUIDE.md)
+
+**Automated**: `pytest backend/tests/test_real_supabase.py -v`
+
+---
+
+## Summary: Phase 1 Data Flow
+
+```
+Frontend (React/Next.js)
+    ↓
+Supabase Auth (signup, login, logout)
+    ↓ [returns JWT]
+Frontend stores JWT in secure cookie
+    ↓
+User navigates to /app/profile
+    ↓
+Component calls apiFetch("/api/v1/profile")
+    ↓
+apiFetch injects JWT in Authorization header
+    ↓
+FastAPI receives request
+    ↓
+FastAPI verifies JWT signature via JWKS
+    ↓
+FastAPI extracts user UUID from JWT 'sub'
+    ↓
+FastAPI queries Supabase: SELECT * FROM profiles WHERE user_id = <UUID>
+    ↓
+Supabase RLS checks: auth.uid() = user_id ✓
+    ↓
+Profile returned to frontend
+    ↓
+User updates profile and POSTs back
+    ↓
+FastAPI validates ProfileUpdate schema
+    ↓
+FastAPI updates: UPDATE profiles SET ... WHERE user_id = <UUID>
+    ↓
+Supabase RLS checks: auth.uid() = user_id ✓
+    ↓
+Changes persisted
+    ↓
+Frontend shows updated profile
+    ↓
+Browser refresh
+    ↓
+Session persisted in Supabase cookie
+    ↓
+Profile still available (from database)
+```
+
+---
+
+## Authorization Matrix
+
+See [docs/security/authorization-matrix.md](./security/authorization-matrix.md) for detailed permission matrix by user role and data type.
 
 | Method | Endpoint | Auth | Request body | Response |
 |--------|----------|------|-------------|----------|

@@ -1,13 +1,22 @@
 /**
  * REST implementations of the service interfaces.
  *
- * These call the FastAPI backend through `apiFetch` using the paths in
- * `lib/api/config.ts`. They are wired up automatically when
- * NEXT_PUBLIC_USE_MOCK_API=false. Feature code never imports these directly —
- * it imports from `services/index.ts`.
+ * Auth: Real Supabase Auth (not via FastAPI).
+ * Profile/Preferences: FastAPI endpoints with Supabase JWT tokens.
+ * These are wired up automatically when NEXT_PUBLIC_USE_MOCK_API=false.
+ * Feature code never imports these directly — it imports from `services/index.ts`.
  */
 import { apiFetch } from '@/lib/api/http'
 import { endpoints } from '@/lib/api/config'
+import {
+  supabaseRegister,
+  supabaseLogin,
+  supabaseLogout,
+  supabaseGetSession,
+  supabaseForgotPassword,
+  supabaseVerifyOtp,
+  supabaseRequestOtp,
+} from '@/lib/supabase/auth'
 import type {
   AdminService,
   AuthService,
@@ -24,19 +33,20 @@ import type {
 } from '@/services/interfaces'
 
 export const apiAuthService: AuthService = {
-  register: (input) => apiFetch(endpoints.auth.register, { method: 'POST', body: input }),
-  login: (input) => apiFetch(endpoints.auth.login, { method: 'POST', body: input }),
-  logout: () => apiFetch(endpoints.auth.logout, { method: 'POST' }),
-  getSession: () => apiFetch(endpoints.auth.session),
-  forgotPassword: (email) =>
-    apiFetch(endpoints.auth.forgotPassword, { method: 'POST', body: { email } }),
-  requestOtp: (channel) =>
-    apiFetch(endpoints.auth.requestOtp, { method: 'POST', body: { channel } }),
-  verifyOtp: (channel, code) =>
-    apiFetch(channel === 'phone' ? endpoints.auth.verifyPhone : endpoints.auth.verifyEmail, {
-      method: 'POST',
-      body: { code },
-    }),
+  register: supabaseRegister,
+  login: supabaseLogin,
+  logout: supabaseLogout,
+  getSession: supabaseGetSession,
+  forgotPassword: supabaseForgotPassword,
+  requestOtp: async (channel: 'email' | 'phone') => {
+    // OTP request to be implemented
+    throw new Error('OTP request not yet implemented')
+  },
+  verifyOtp: async (channel: 'email' | 'phone', code: string) => {
+    // Map phone to sms for Supabase
+    const supabaseChannel = channel === 'phone' ? 'phone' : 'email'
+    return supabaseVerifyOtp(supabaseChannel, code) as any
+  },
 }
 
 export const apiProfileService: ProfileService = {

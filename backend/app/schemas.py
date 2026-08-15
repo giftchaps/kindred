@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ProfessionalProfileInput(BaseModel):
@@ -158,3 +158,109 @@ class PreferencesResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: dict[str, str]
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — Verification
+# ---------------------------------------------------------------------------
+
+VerificationType = Literal["email", "phone", "identity", "professional"]
+VerificationStatus = Literal["not_started", "pending", "verified", "rejected", "requires_action", "expired"]
+ProfessionalVerificationMethod = Literal["work_email", "linkedin", "professional_registration", "document"]
+
+
+class VerificationRecordResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    user_id: str
+    verification_type: str
+    status: str
+    method: str | None = None
+    provider: str | None = None
+    submitted_at: str | None = None
+    reviewed_at: str | None = None
+    failure_reason_code: str | None = None
+    # reviewer notes and provider_reference are NEVER returned to members
+    created_at: str
+    updated_at: str
+
+
+class StartVerificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verification_type: VerificationType
+    method: ProfessionalVerificationMethod | None = None
+
+    @model_validator(mode="after")
+    def method_required_for_professional(self) -> "StartVerificationRequest":
+        if self.verification_type == "professional" and self.method is None:
+            raise ValueError("method is required for professional verification")
+        if self.verification_type != "professional" and self.method is not None:
+            raise ValueError("method is only applicable to professional verification")
+        return self
+
+
+class EligibilityResponse(BaseModel):
+    eligible: bool
+    codes: list[str]
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — Introductions (curated matches)
+# ---------------------------------------------------------------------------
+
+class CompatibilityScoreResponse(BaseModel):
+    overall: int
+    values: int | None = None
+    relationship_goals: int | None = None
+    family_intentions: int | None = None
+    lifestyle: int | None = None
+    location: int | None = None
+    interests: int | None = None
+    strong_alignments: list[str] = []
+    weak_alignments: list[str] = []
+
+
+class MatchProfileResponse(BaseModel):
+    """Public-safe profile subset shown in an introduction.
+
+    Never includes: email, phone, exact DOB, exact residential coordinates,
+    private preferences, verification internals, reports, moderation info.
+    """
+    user_id: str
+    first_name: str
+    age: int | None = None
+    gender: str | None = None
+    city: str | None = None
+    suburb: str | None = None
+    country: str | None = None
+    about: str | None = None
+    relationship_intention: str | None = None
+    values: list[str] = []
+    interests: list[str] = []
+    photos: list[str] = []
+    professional: dict | None = None     # only employer_public fields
+
+
+class IntroductionResponse(BaseModel):
+    """Introduction as seen by a participant.
+
+    Privacy rule: ``their_decision`` is only populated when ``mutual_at`` is set.
+    Route handlers MUST enforce this — never return the other party's decision before mutual.
+    """
+    id: str
+    candidate: MatchProfileResponse
+    compatibility: CompatibilityScoreResponse
+    status: str
+    my_decision: str | None = None
+    their_decision: str | None = None   # only after mutual — enforced in handler
+    introduced_at: str
+    expires_at: str
+    mutual_at: str | None = None
+
+
+class DecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["interested", "not_interested", "later"]

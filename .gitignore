@@ -13,3 +13,16 @@ __v0_jsx-dev-runtime.ts
 node_modules
 .next/
 .DS_Store
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Backend secrets — never commit
+backend/.env
+
+# Scratch / one-off scripts
+phase1_live_tests.py
+retry_signup.py

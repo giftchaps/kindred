@@ -1,25 +1,40 @@
 from functools import lru_cache
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     app_name: str = "kindred-api"
     environment: str = "development"
-    supabase_url: str = "https://example.supabase.co"
-    supabase_anon_key: str = "anon-key"
-    supabase_service_role_key: str = "service-role-key"
-    jwt_issuer: str = "https://example.supabase.co/auth/v1"
+    
+    # Supabase Configuration
+    supabase_url: str = Field(default="", alias="SUPABASE_URL")
+    supabase_publishable_key: str = Field(default="", alias="SUPABASE_PUBLISHABLE_KEY")
+    
+    # Frontend Configuration (for CORS)
+    frontend_url: str = Field(default="http://localhost:3000", alias="FRONTEND_URL")
+    
+    # JWT Configuration
+    jwt_issuer: str = ""
     jwt_audience: str = "authenticated"
-    backend_cors_origins: str = "http://localhost:3000"
-    allowed_frontend_origins: list[str] = ["http://localhost:3000"]
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,  # Allow both field name and alias
+    )
 
     def allowed_origins(self) -> list[str]:
-        return [origin.strip() for origin in self.backend_cors_origins.split(",") if origin.strip()]
+        """Return list of allowed CORS origins from frontend URL."""
+        return [self.frontend_url]
+
+    def __post_init__(self):
+        """Set JWT issuer from Supabase URL if not explicitly set."""
+        if self.supabase_url and not self.jwt_issuer:
+            self.jwt_issuer = f"{self.supabase_url}/auth/v1"
 
 
 @lru_cache

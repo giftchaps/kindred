@@ -43,8 +43,10 @@ export function ApplyForm() {
       setSession(session)
       await services.auth.requestOtp("email")
       setStep("verify")
-    } catch {
-      setError("Something went wrong creating your account. Please try again.")
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : "Something went wrong creating your account. Please try again."
+      console.error("[SignUp Error]", errorMessage, err)
+      setError(errorMessage)
     } finally {
       setLoading(false)
     }
