@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
-const PUBLIC_PATHS = ['/', '/apply', '/sign-in', '/forgot-password', '/privacy', '/terms']
+const PUBLIC_PATHS = ['/', '/apply', '/sign-in', '/forgot-password', '/privacy', '/terms', '/auth/callback']
 const SESSION_COOKIE_NAME = 'kindred_session'
 
 function getSessionCookieValue(request: NextRequest) {

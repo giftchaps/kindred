@@ -29,10 +29,16 @@ export async function supabaseRegister(input: {
 }) {
   const supabase = createClient()
 
+  const redirectTo =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/auth/callback`
+      : `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/callback`
+
   const { data, error } = await supabase.auth.signUp({
     email: input.email,
     password: input.password,
     options: {
+      emailRedirectTo: redirectTo,
       data: {
         phone: input.phone,
       },
