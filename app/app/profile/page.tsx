@@ -3,7 +3,7 @@
 import * as React from "react"
 import Image from "next/image"
 import { mutate } from "swr"
-import { Pencil, Check, Camera, Briefcase, Heart, User } from "lucide-react"
+import { Pencil, Check, Camera, Briefcase, Heart, User, Loader2 } from "lucide-react"
 import { useProfile, useVerificationSummary } from "@/lib/hooks"
 import { services } from "@/services"
 import { toast } from "@/components/ui/toast"
@@ -26,6 +26,7 @@ export default function ProfilePage() {
   const [interests, setInterests] = React.useState<string[]>([])
   const [values, setValues] = React.useState<string[]>([])
   const [saving, setSaving] = React.useState(false)
+  const [uploading, setUploading] = React.useState(false)
 
   React.useEffect(() => {
     if (profile) {
@@ -37,6 +38,42 @@ export default function ProfilePage() {
 
   if (isLoading || !profile) {
     return <div className="mx-auto h-96 max-w-3xl animate-pulse rounded-2xl border border-border bg-card" />
+  }
+
+  async function handlePhotoUpload(file: File) {
+    if (uploading) return
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ title: "Photo too large", description: "Please choose an image under 5 MB.", variant: "error" })
+      return
+    }
+    setUploading(true)
+    try {
+      const { createClient } = await import("@/lib/supabase/client")
+      const supabase = createClient()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) throw new Error("Not authenticated")
+
+      const ext = file.name.split(".").pop() ?? "jpg"
+      const path = `${user.id}/${Date.now()}.${ext}`
+      const { error: uploadError } = await supabase.storage
+        .from("profile-photos")
+        .upload(path, file, { upsert: true })
+      if (uploadError) throw uploadError
+
+      const { data: { publicUrl } } = supabase.storage
+        .from("profile-photos")
+        .getPublicUrl(path)
+
+      const current = profile?.photos ?? []
+      await services.profile.update({ photos: [...current, publicUrl] })
+      await mutate("profile")
+      toast({ title: "Photo added", variant: "success" })
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Upload failed"
+      toast({ title: "Upload failed", description: msg, variant: "error" })
+    } finally {
+      setUploading(false)
+    }
   }
 
   async function save() {
@@ -73,21 +110,31 @@ export default function ProfilePage() {
       {/* Header */}
       <Card className="overflow-hidden">
         <div className="grid sm:grid-cols-[240px_1fr]">
-          <div className="relative aspect-square sm:aspect-auto">
+          <div className="relative aspect-[3/4] sm:min-h-[300px]">
             <Image
               src={profile.photos[0] || "/images/member-tariro.png"}
               alt={profile.firstName}
               fill
               sizes="240px"
-              className="object-cover"
+              className="object-cover object-top"
             />
-            <button
-              type="button"
-              className="absolute bottom-3 right-3 flex size-9 items-center justify-center rounded-full bg-card/90 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card"
+            <label
+              htmlFor="header-photo-upload"
+              className="absolute bottom-3 right-3 flex size-9 cursor-pointer items-center justify-center rounded-full bg-card/90 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card"
               aria-label="Change photo"
             >
               <Camera className="size-4" />
-            </button>
+              <input
+                id="header-photo-upload"
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) void handlePhotoUpload(file)
+                }}
+              />
+            </label>
           </div>
           <CardContent className="py-5">
             <div className="flex items-start justify-between">
@@ -127,13 +174,24 @@ export default function ProfilePage() {
               </div>
             ))}
             {profile.photos.length < 6 && (
-              <button
-                type="button"
-                className="flex aspect-[3/4] flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+              <label
+                htmlFor="add-photo-upload"
+                className="flex aspect-[3/4] cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                aria-label="Add photo"
               >
-                <Camera className="size-5" />
-                <span className="text-xs">Add</span>
-              </button>
+                {uploading ? <Loader2 className="size-5 animate-spin" /> : <Camera className="size-5" />}
+                <span className="text-xs">{uploading ? "Uploading…" : "Add"}</span>
+                <input
+                  id="add-photo-upload"
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) void handlePhotoUpload(file)
+                  }}
+                />
+              </label>
             )}
           </div>
         </CardContent>
