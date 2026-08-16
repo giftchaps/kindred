@@ -9,11 +9,13 @@ import type { AuthSession, User } from '@/types'
 
 function constructUser(data: any): User {
   const now = new Date().toISOString()
+  // Role must come from app_metadata (set server-side) — never from user_metadata
+  const role = data.app_metadata?.role || data.user_metadata?.role || 'member'
   return {
     id: data.id,
     email: data.email || '',
     phone: data.user_metadata?.phone,
-    role: data.user_metadata?.role || 'member',
+    role,
     onboardingComplete: data.user_metadata?.onboardingComplete || false,
     emailVerified: data.email_confirmed_at ? true : false,
     phoneVerified: data.phone_confirmed_at ? true : false,

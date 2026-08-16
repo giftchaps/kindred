@@ -31,7 +31,11 @@ export function SignInForm() {
       const session = await services.auth.login({ email, password })
       setSession(session)
       toast({ title: "Welcome back", variant: "success" })
-      router.push(session.user.role === "admin" ? "/admin" : "/app")
+      // Refresh so middleware re-evaluates with the new Supabase cookie,
+      // then hard-navigate so the correct layout (member vs admin) loads.
+      router.refresh()
+      const destination = session.user.role === "admin" ? "/admin" : "/app"
+      window.location.href = destination
     } catch {
       setError("We couldn't sign you in. Please check your details.")
     } finally {
