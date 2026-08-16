@@ -21,7 +21,7 @@ export default function AdminOverview() {
         {metrics?.map((m) => {
           const positive = (m.deltaPct ?? 0) >= 0
           return (
-            <Card key={m.key}>
+            <Card key={m.label}>
               <CardContent className="p-5">
                 <p className="text-sm text-muted-foreground">{m.label}</p>
                 <p className="mt-2 font-serif text-3xl font-semibold text-foreground">

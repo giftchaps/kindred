@@ -647,10 +647,10 @@ def get_metrics(
         active_conversations = 0
 
     return [
-        {"label": "Total members", "value": total_users, "unit": ""},
-        {"label": "Pending verifications", "value": pending_verifications, "unit": ""},
-        {"label": "Open reports", "value": open_reports, "unit": ""},
-        {"label": "Active conversations", "value": active_conversations, "unit": ""},
+        {"key": "total_members", "label": "Total members", "value": total_users},
+        {"key": "pending_verifications", "label": "Pending verifications", "value": pending_verifications},
+        {"key": "open_reports", "label": "Open reports", "value": open_reports},
+        {"key": "active_conversations", "label": "Active conversations", "value": active_conversations},
     ]
 
 
