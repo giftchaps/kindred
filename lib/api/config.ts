@@ -42,23 +42,27 @@ export const endpoints = {
     start: '/verification/start',
   },
   matches: {
-    list: '/matches',
-    get: (id: string) => `/matches/${id}`,
-    decision: (id: string) => `/matches/${id}/decision`,
-    history: '/matches/history',
+    list: '/introductions',
+    current: '/introductions/current',
+    get: (id: string) => `/introductions/${id}`,
+    decision: (id: string) => `/introductions/${id}/decision`,
+    history: '/introductions/history',
   },
   conversations: {
     list: '/conversations',
     messages: (id: string) => `/conversations/${id}/messages`,
+    markRead: (id: string) => `/conversations/${id}/messages/read`,
   },
   dates: {
-    create: '/date-plans',
-    get: (id: string) => `/date-plans/${id}`,
-    update: (id: string) => `/date-plans/${id}`,
-    preferences: (id: string) => `/date-plans/${id}/preferences`,
-    recommendations: (id: string) => `/date-plans/${id}/recommendations`,
+    forConversation: (conversationId: string) => `/dates/conversations/${conversationId}`,
+    preferences: (planId: string) => `/dates/${planId}/preferences`,
+    propose: (planId: string) => `/dates/${planId}/propose`,
+    confirm: (planId: string) => `/dates/${planId}/confirm`,
+    cancel: (planId: string) => `/dates/${planId}/cancel`,
+    complete: (planId: string) => `/dates/${planId}/complete`,
+    feedback: (planId: string) => `/dates/${planId}/feedback`,
   },
-  feedback: '/feedback',
+  feedback: '/dates',
   reports: '/reports',
   blocks: '/blocks',
   subscription: {
@@ -74,7 +78,7 @@ export const endpoints = {
     delete: '/user',
   },
   notifications: {
-    list: '/notifications',
+    list: '/notifications',        // not yet implemented — returns 404, handled gracefully
     preferences: '/notifications/preferences',
   },
   admin: {

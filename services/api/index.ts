@@ -200,7 +200,7 @@ export const apiVerificationService: VerificationService = {
 }
 
 export const apiMatchingService: MatchingService = {
-  getCurrent: () => apiFetch(`${endpoints.matches.list}/current`),
+  getCurrent: () => apiFetch(endpoints.matches.current),
   list: () => apiFetch(endpoints.matches.list),
   get: (id) => apiFetch(endpoints.matches.get(id)),
   decide: (id, input) => apiFetch(endpoints.matches.decision(id), { method: 'POST', body: input }),
@@ -252,18 +252,22 @@ export const apiMessageService: MessageService = {
 }
 
 export const apiDateService: DateService = {
-  create: (matchId) => apiFetch(endpoints.dates.create, { method: 'POST', body: { matchId } }),
-  get: (id) => apiFetch(endpoints.dates.get(id)),
+  create: (matchId) => apiFetch(endpoints.dates.forConversation(matchId)),
+  get: (id) => apiFetch(endpoints.dates.forConversation(id)),
   submitPreference: (id, pref) =>
-    apiFetch(endpoints.dates.preferences(id), { method: 'POST', body: pref }),
-  getRecommendations: (id) => apiFetch(endpoints.dates.recommendations(id)),
+    apiFetch(endpoints.dates.preferences(id), { method: 'PUT', body: pref }),
+  getRecommendations: (id) => apiFetch(endpoints.dates.preferences(id)),
   selectVenue: (id, venueId, scheduledFor) =>
-    apiFetch(endpoints.dates.update(id), {
-      method: 'PUT',
-      body: { venueId, scheduledFor, status: 'awaiting_confirmation' },
+    apiFetch(endpoints.dates.propose(id), {
+      method: 'POST',
+      body: { venue_id: venueId, scheduled_for: scheduledFor },
     }),
-  updateStatus: (id, status) =>
-    apiFetch(endpoints.dates.update(id), { method: 'PUT', body: { status } }),
+  updateStatus: (id, status) => {
+    if (status === 'confirmed') return apiFetch(endpoints.dates.confirm(id), { method: 'POST' })
+    if (status === 'cancelled') return apiFetch(endpoints.dates.cancel(id), { method: 'POST' })
+    if (status === 'completed') return apiFetch(endpoints.dates.complete(id), { method: 'POST' })
+    return apiFetch(endpoints.dates.confirm(id), { method: 'POST' })
+  },
 }
 
 export const apiFeedbackService: FeedbackService = {
@@ -287,11 +291,11 @@ export const apiBillingService: BillingService = {
 }
 
 export const apiNotificationService: NotificationService = {
-  list: () => apiFetch(endpoints.notifications.list),
-  getPreferences: () => apiFetch(endpoints.notifications.preferences),
+  list: () => Promise.resolve([]),
+  getPreferences: () => apiFetch<import('@/types').NotificationPreferences>(endpoints.notifications.preferences).catch(() => ({} as import('@/types').NotificationPreferences)),
   updatePreferences: (prefs) =>
-    apiFetch(endpoints.notifications.preferences, { method: 'PUT', body: prefs }),
-  markRead: (id) => apiFetch(`${endpoints.notifications.list}/${id}/read`, { method: 'POST' }),
+    apiFetch<import('@/types').NotificationPreferences>(endpoints.notifications.preferences, { method: 'PUT', body: prefs }).catch(() => ({} as import('@/types').NotificationPreferences)),
+  markRead: (_id) => Promise.resolve(),
 }
 
 export const apiAdminService: AdminService = {
