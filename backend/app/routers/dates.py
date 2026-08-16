@@ -1,5 +1,11 @@
 """Date planning endpoints — Phase 4.
 
+Location notes:
+- When both participants have GPS coordinates, the venue recommender computes their
+  geographic midpoint and selects venues in that area. Raw coordinates are NEVER
+  returned to either participant — only the derived "Recommended meeting area" text.
+- When coordinates are absent, falls back to participant city/country (existing logic).
+
 Authorization model:
 - Date plans are scoped to a conversation; only the two participants access them.
 - date_preferences are strictly private: each user only ever receives their own
@@ -28,6 +34,7 @@ Venue recommendations (Phase 4 — seeded catalog):
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -205,6 +212,30 @@ def _prefs_submitted_for(svc, plan_id: str) -> set[str]:
 # Recommendation engine (deterministic, no ML)
 # ---------------------------------------------------------------------------
 
+def _geographic_midpoint(lat1: float, lon1: float, lat2: float, lon2: float) -> tuple[float, float]:
+    """Return the geographic midpoint between two GPS coordinates."""
+    lat1_r, lon1_r = math.radians(lat1), math.radians(lon1)
+    lat2_r, lon2_r = math.radians(lat2), math.radians(lon2)
+    bx = math.cos(lat2_r) * math.cos(lon2_r - lon1_r)
+    by = math.cos(lat2_r) * math.sin(lon2_r - lon1_r)
+    mid_lat = math.atan2(
+        math.sin(lat1_r) + math.sin(lat2_r),
+        math.sqrt((math.cos(lat1_r) + bx) ** 2 + by ** 2),
+    )
+    mid_lon = lon1_r + math.atan2(by, math.cos(lat1_r) + bx)
+    return math.degrees(mid_lat), math.degrees(mid_lon)
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Return great-circle distance in kilometres between two GPS coordinates."""
+    R = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
 def _overlap_score(venue: dict, prefs_a: dict, prefs_b: dict) -> int:
     """Score a venue against two sets of preferences. Higher = better match."""
     score = 0
@@ -249,8 +280,23 @@ def _find_shared_slot(prefs_a: dict, prefs_b: dict) -> str | None:
     return shared[0] if shared else None
 
 
-def _generate_options(svc, plan_id: str, prefs_a: dict, prefs_b: dict, city: str, country: str) -> list[dict]:
-    """Score seeded venues and insert up to 3 date_options rows."""
+def _generate_options(
+    svc,
+    plan_id: str,
+    prefs_a: dict,
+    prefs_b: dict,
+    city: str,
+    country: str,
+    midpoint_lat: float | None = None,
+    midpoint_lon: float | None = None,
+    midpoint_area: str | None = None,
+) -> list[dict]:
+    """Score seeded venues and insert up to 3 date_options rows.
+
+    When midpoint coordinates are available (both participants have GPS), venues are
+    additionally scored by proximity to the geographic midpoint between them.
+    The midpoint is never disclosed in raw form — only as ``midpoint_area`` text.
+    """
     try:
         venues_resp = (
             svc.table("venues")
@@ -270,8 +316,21 @@ def _generate_options(svc, plan_id: str, prefs_a: dict, prefs_b: dict, city: str
         except PostgRESTError:
             venues = []
 
+    def _combined_score(venue: dict) -> float:
+        pref_score = float(_overlap_score(venue, prefs_a, prefs_b))
+        # Proximity bonus when venue has coordinates and we have a midpoint
+        if midpoint_lat is not None and midpoint_lon is not None:
+            v_lat = venue.get("latitude")
+            v_lon = venue.get("longitude")
+            if v_lat is not None and v_lon is not None:
+                km = _haversine_km(midpoint_lat, midpoint_lon, v_lat, v_lon)
+                # Venues within 5 km of midpoint get a bonus up to +4 points
+                proximity_bonus = max(0.0, 4.0 - (km / 5.0))
+                pref_score += proximity_bonus
+        return pref_score
+
     scored = sorted(
-        [(v, _overlap_score(v, prefs_a, prefs_b)) for v in venues],
+        [(v, _combined_score(v)) for v in venues],
         key=lambda x: x[1],
         reverse=True,
     )
@@ -279,14 +338,11 @@ def _generate_options(svc, plan_id: str, prefs_a: dict, prefs_b: dict, city: str
     shared_date = _find_shared_slot(prefs_a, prefs_b)
 
     options: list[dict] = []
-    for rank, (venue, score) in enumerate(scored[:3], start=1):
+    for rank, (venue, _score) in enumerate(scored[:3], start=1):
         scheduled = None
         if shared_date:
             scheduled = f"{shared_date}T19:00:00+00:00"
 
-        a_bmax = prefs_a.get("budget_max") or 0
-        b_bmax = prefs_b.get("budget_max") or 0
-        combined_budget = min(a_bmax, b_bmax)
         cost_min = venue.get("estimated_cost_min")
         cost_max = venue.get("estimated_cost_max")
 
@@ -297,6 +353,8 @@ def _generate_options(svc, plan_id: str, prefs_a: dict, prefs_b: dict, city: str
             rationale_parts.append("matches both your activity preferences")
         elif venue.get("activity_type") in a_acts or venue.get("activity_type") in b_acts:
             rationale_parts.append("matches one of your activity preferences")
+        if midpoint_area:
+            rationale_parts.append(f"recommended meeting area: {midpoint_area}")
         if shared_date:
             rationale_parts.append(f"you're both free on {shared_date}")
         rationale = "; ".join(rationale_parts) if rationale_parts else "good match for your combined preferences"
@@ -519,7 +577,10 @@ def _trigger_recommendations(svc, plan: dict, other_id: str, prefs_submitted: se
     prefs_list = list(rows.values())
     prefs_a, prefs_b = prefs_list[0], prefs_list[1]
 
-    # Determine city/country from participant profiles
+    # Determine city/country and GPS coordinates from participant profiles
+    midpoint_lat: float | None = None
+    midpoint_lon: float | None = None
+    midpoint_area: str | None = None
     try:
         member_resp = (
             svc.table("conversation_members")
@@ -531,13 +592,27 @@ def _trigger_recommendations(svc, plan: dict, other_id: str, prefs_submitted: se
         if member_ids:
             prof_resp = (
                 svc.table("profiles")
-                .select("user_id,city,country")
+                .select("user_id,city,country,latitude,longitude")
                 .in_("user_id", member_ids)
                 .execute()
             )
             profiles = prof_resp.data or []
             city = profiles[0].get("city", "") if profiles else ""
             country = profiles[0].get("country", "") if profiles else ""
+
+            # Compute geographic midpoint when both participants have GPS coordinates
+            if len(profiles) == 2:
+                p1, p2 = profiles[0], profiles[1]
+                lat1, lon1 = p1.get("latitude"), p1.get("longitude")
+                lat2, lon2 = p2.get("latitude"), p2.get("longitude")
+                if lat1 is not None and lon1 is not None and lat2 is not None and lon2 is not None:
+                    midpoint_lat, midpoint_lon = _geographic_midpoint(lat1, lon1, lat2, lon2)
+                    # Derive a human-readable area label from the midpoint city
+                    # Use the city closest to the midpoint; fall back to first profile's city.
+                    d1 = _haversine_km(midpoint_lat, midpoint_lon, lat1, lon1)
+                    d2 = _haversine_km(midpoint_lat, midpoint_lon, lat2, lon2)
+                    closer = p1 if d1 <= d2 else p2
+                    midpoint_area = closer.get("city") or city or None
         else:
             city, country = "", ""
     except PostgRESTError:
@@ -549,7 +624,12 @@ def _trigger_recommendations(svc, plan: dict, other_id: str, prefs_submitted: se
     except PostgRESTError:
         pass
 
-    _generate_options(svc, plan["id"], prefs_a, prefs_b, city, country)
+    _generate_options(
+        svc, plan["id"], prefs_a, prefs_b, city, country,
+        midpoint_lat=midpoint_lat,
+        midpoint_lon=midpoint_lon,
+        midpoint_area=midpoint_area,
+    )
 
     try:
         svc.table("date_plans").update({"status": "recommended"}).eq("id", plan["id"]).execute()

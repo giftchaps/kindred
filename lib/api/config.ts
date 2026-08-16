@@ -74,6 +74,9 @@ export const endpoints = {
     plans: '/membership/plans',
     me: '/membership/me',
   },
+  location: {
+    update: '/location',
+  },
   user: {
     delete: '/user',
   },

@@ -2,7 +2,9 @@
 
 import * as React from "react"
 import { usePathname, useRouter } from "next/navigation"
+import { MapPin, X } from "lucide-react"
 import { useSession } from "@/lib/session"
+import { useGeolocation } from "@/lib/hooks/use-geolocation"
 import { AppSidebar } from "./app-sidebar"
 import { AppTopbar } from "./app-topbar"
 import { MobileNav } from "./mobile-nav"
@@ -25,6 +27,57 @@ function titleFor(pathname: string) {
     .filter((k) => k !== "/app")
     .find((k) => pathname.startsWith(k))
   return match ? TITLES[match] : "Kindred"
+}
+
+function LocationBanner() {
+  const { state, requestLocation } = useGeolocation()
+  const [dismissed, setDismissed] = React.useState(false)
+
+  // Only show the banner when the browser is waiting for explicit user permission
+  if (dismissed || state === "granted" || state === "requesting" || state === "unavailable") {
+    return null
+  }
+
+  if (state === "denied") {
+    return (
+      <div className="flex items-center gap-3 bg-amber-50 px-5 py-2.5 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+        <MapPin className="size-4 shrink-0" />
+        <span className="flex-1">
+          Location access was denied. Enable it in your browser settings to improve match quality and date venue suggestions.
+        </span>
+        <button
+          onClick={() => setDismissed(true)}
+          aria-label="Dismiss"
+          className="shrink-0 rounded p-0.5 hover:bg-amber-100 dark:hover:bg-amber-900"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+    )
+  }
+
+  // state === "idle" — permission not yet requested
+  return (
+    <div className="flex items-center gap-3 bg-primary/5 px-5 py-2.5 text-sm text-foreground">
+      <MapPin className="size-4 shrink-0 text-primary" />
+      <span className="flex-1">
+        Share your location to improve match quality and get venue suggestions near you.
+      </span>
+      <button
+        onClick={requestLocation}
+        className="shrink-0 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+      >
+        Allow
+      </button>
+      <button
+        onClick={() => setDismissed(true)}
+        aria-label="Dismiss"
+        className="shrink-0 rounded p-0.5 hover:bg-secondary"
+      >
+        <X className="size-4" />
+      </button>
+    </div>
+  )
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -54,6 +107,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <AppSidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <AppTopbar title={titleFor(pathname)} />
+        <LocationBanner />
         <main className="flex-1 px-5 pb-24 pt-6 lg:px-8 lg:pb-10">{children}</main>
         <MobileNav />
       </div>

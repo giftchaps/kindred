@@ -8,13 +8,14 @@ Scoring dimensions:
     - relationship_goals: alignment in relationship_intention
     - family_intentions: alignment in family JSONB (wants_children)
     - lifestyle        : overlap in religion, smoking, drinking
-    - location         : same city / countrywide / diaspora
+    - location         : Haversine km distance when GPS available, else city text
     - interests        : overlap in interests list
 
 Final score = weighted average of populated dimensions, normalised 0-100.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 # Weight for each dimension (must sum to 1.0)
@@ -58,8 +59,50 @@ def _exact_match_score(a: str | None, b: str | None) -> int:
     return 100 if a.strip().lower() == b.strip().lower() else 0
 
 
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Return great-circle distance in kilometres between two GPS coordinates."""
+    R = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
 def _location_score(profile_a: dict, profile_b: dict) -> int:
-    """Score location compatibility from profile data."""
+    """Score location compatibility.
+
+    Prefers Haversine distance when both profiles have GPS coordinates.
+    Falls back to city/country text comparison when coordinates are absent.
+
+    Distance thresholds (km → score):
+      ≤ 20   → 100  (same neighbourhood / city)
+      ≤ 50   → 90
+      ≤ 100  → 80
+      ≤ 200  → 65
+      ≤ 500  → 45
+      > 500  → 20   (long distance)
+    """
+    lat_a = profile_a.get("latitude")
+    lon_a = profile_a.get("longitude")
+    lat_b = profile_b.get("latitude")
+    lon_b = profile_b.get("longitude")
+
+    if lat_a is not None and lon_a is not None and lat_b is not None and lon_b is not None:
+        km = _haversine_km(lat_a, lon_a, lat_b, lon_b)
+        if km <= 20:
+            return 100
+        if km <= 50:
+            return 90
+        if km <= 100:
+            return 80
+        if km <= 200:
+            return 65
+        if km <= 500:
+            return 45
+        return 20
+
+    # Fallback: text comparison
     city_a = (profile_a.get("city") or "").strip().lower()
     city_b = (profile_b.get("city") or "").strip().lower()
     country_a = (profile_a.get("country") or "").strip().lower()

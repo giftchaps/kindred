@@ -298,6 +298,11 @@ export const apiNotificationService: NotificationService = {
   markRead: (_id) => Promise.resolve(),
 }
 
+export const apiLocationService = {
+  update: (coords: { latitude: number; longitude: number; accuracy_m?: number }) =>
+    apiFetch(endpoints.location.update, { method: 'PUT', body: coords }),
+}
+
 export const apiAdminService: AdminService = {
   metrics: () => apiFetch(endpoints.admin.metrics),
   analytics: () => apiFetch(endpoints.admin.analytics),

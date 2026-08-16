@@ -16,7 +16,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from app.services.compatibility import CompatibilityBreakdown, score
+from app.services.compatibility import CompatibilityBreakdown, _haversine_km, score
 from app.services.eligibility import EligibilityResult, is_eligible_for_matching
 from app.services.entitlements import get_intro_limit
 
@@ -24,8 +24,12 @@ from app.services.entitlements import get_intro_limit
 DEFAULT_MAX_INTRODUCTIONS = 1
 
 
-def _passes_hard_filters(profile: dict, prefs_a: dict) -> bool:
-    """Return True if ``profile`` satisfies the hard filters in ``prefs_a``."""
+def _passes_hard_filters(profile: dict, prefs_a: dict, my_profile: dict | None = None) -> bool:
+    """Return True if ``profile`` satisfies the hard filters in ``prefs_a``.
+
+    ``my_profile`` is the requesting user's own profile row, needed to compute
+    Haversine distance when both parties have GPS coordinates.
+    """
     # Gender preference
     gender_prefs = prefs_a.get("gender_preference") or []
     if gender_prefs and profile.get("gender") not in gender_prefs:
@@ -43,6 +47,19 @@ def _passes_hard_filters(profile: dict, prefs_a: dict) -> bool:
     if len(age_range) == 2 and candidate_age is not None:
         if not (age_range[0] <= candidate_age <= age_range[1]):
             return False
+
+    # Distance filter — only applied when both profiles have GPS coordinates
+    max_dist = prefs_a.get("max_distance_km")
+    if max_dist and my_profile:
+        lat_me = my_profile.get("latitude")
+        lon_me = my_profile.get("longitude")
+        lat_them = profile.get("latitude")
+        lon_them = profile.get("longitude")
+        if (lat_me is not None and lon_me is not None
+                and lat_them is not None and lon_them is not None):
+            km = _haversine_km(lat_me, lon_me, lat_them, lon_them)
+            if km > max_dist:
+                return False
 
     return True
 
@@ -103,11 +120,11 @@ def generate_introductions(
             continue
 
         # Hard filters: target's preferences vs candidate's profile
-        if not _passes_hard_filters(candidate["profile"], target_prefs):
+        if not _passes_hard_filters(candidate["profile"], target_prefs, my_profile=target_profile):
             continue
 
         # Hard filters: candidate's preferences vs target's profile (mutual)
-        if not _passes_hard_filters(target_profile, candidate["prefs"]):
+        if not _passes_hard_filters(target_profile, candidate["prefs"], my_profile=candidate["profile"]):
             continue
 
         breakdown = score(

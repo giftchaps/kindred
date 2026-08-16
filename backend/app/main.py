@@ -23,6 +23,7 @@ from app.routers import safety as safety_router
 from app.routers import dates as dates_router
 from app.routers import admin as admin_router
 from app.routers import membership as membership_router
+from app.routers import location as location_router
 
 # ---------------------------------------------------------------------------
 # Structured logging
@@ -100,6 +101,7 @@ app.include_router(safety_router.reports_router)
 app.include_router(dates_router.router)
 app.include_router(admin_router.router)
 app.include_router(membership_router.router)
+app.include_router(location_router.router)
 
 
 # ---------------------------------------------------------------------------
