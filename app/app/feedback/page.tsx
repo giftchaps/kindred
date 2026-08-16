@@ -152,6 +152,7 @@ function FeedbackInner() {
                 <div key={opt.id} className="flex items-center gap-3">
                   <Checkbox
                     id={opt.id}
+                    aria-label={opt.label}
                     checked={qualities.includes(opt.id)}
                     onCheckedChange={() => toggleQuality(opt.id)}
                   />

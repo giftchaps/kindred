@@ -11,4 +11,5 @@ python-dotenv==1.0.1
 PyJWT==2.13.0
 cryptography>=50.0.0
 supabase==2.31.0
+slowapi==0.1.9
 

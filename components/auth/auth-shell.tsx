@@ -62,6 +62,11 @@ export function AuthShell({
             <div className="mt-8">{children}</div>
           </div>
         </div>
+        <footer className="px-5 pb-6 text-center text-xs text-muted-foreground sm:px-8">
+          <Link href="/privacy" className="hover:text-foreground underline-offset-2 hover:underline">Privacy</Link>
+          {" · "}
+          <Link href="/terms" className="hover:text-foreground underline-offset-2 hover:underline">Terms</Link>
+        </footer>
       </div>
     </div>
   )

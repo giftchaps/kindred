@@ -4,7 +4,7 @@ import * as React from "react"
 import Image from "next/image"
 import { mutate } from "swr"
 import { Pencil, Check, Camera, Briefcase, Heart, User } from "lucide-react"
-import { useProfile } from "@/lib/hooks"
+import { useProfile, useVerificationSummary } from "@/lib/hooks"
 import { services } from "@/services"
 import { toast } from "@/components/ui/toast"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -20,6 +20,7 @@ import { interestOptions, valueOptions, relationshipIntentionLabel } from "@/lib
 
 export default function ProfilePage() {
   const { data: profile, isLoading } = useProfile()
+  const { data: verificationSummary } = useVerificationSummary()
   const [editing, setEditing] = React.useState(false)
   const [about, setAbout] = React.useState("")
   const [interests, setInterests] = React.useState<string[]>([])
@@ -51,7 +52,7 @@ export default function ProfilePage() {
   }
 
   const verifiedLayers = (["identity", "profession", "phone", "email"] as const).filter(
-    (k) => profile.verification[k] === "verified",
+    (k) => verificationSummary?.[k] === "verified",
   )
 
   return (
@@ -99,9 +100,11 @@ export default function ProfilePage() {
                 </p>
               </div>
             </div>
-            <Badge variant="secondary" className="mt-3">
-              {relationshipIntentionLabel[profile.relationshipIntention]}
-            </Badge>
+            {profile.relationshipIntention && (
+              <Badge variant="secondary" className="mt-3">
+                {relationshipIntentionLabel[profile.relationshipIntention]}
+              </Badge>
+            )}
             <div className="mt-4 flex flex-wrap gap-2">
               {verifiedLayers.map((k) => (
                 <VerificationBadge key={k} kind={k} />

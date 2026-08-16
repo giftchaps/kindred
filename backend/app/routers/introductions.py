@@ -16,19 +16,35 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.dependencies.auth import AuthUser, get_authenticated_user
 from app.schemas import DecisionRequest, IntroductionResponse, MatchProfileResponse
-from app.supabase_client import create_user_scoped_client
+from app.supabase_client import create_user_scoped_client, get_service_client
 
 router = APIRouter(prefix="/api/v1/introductions", tags=["introductions"])
+
+
+def _age_from_dob(date_of_birth) -> int | None:
+    """Compute age in years from a date_of_birth value (date, str, or None)."""
+    if not date_of_birth:
+        return None
+    from datetime import date
+    if isinstance(date_of_birth, str):
+        try:
+            date_of_birth = date.fromisoformat(date_of_birth)
+        except ValueError:
+            return None
+    today = date.today()
+    return today.year - date_of_birth.year - (
+        (today.month, today.day) < (date_of_birth.month, date_of_birth.day)
+    )
 
 
 def _build_match_profile(profile: dict) -> dict:
     """Build the public-safe candidate profile for display in an introduction.
 
     Privacy rules enforced here:
-    - No email, phone, exact DOB
+    - No email, phone, exact DOB (age computed from DOB; DOB not returned)
     - Only suburb/city (no coordinates)
     - Professional: only employer_public = True fields
-    - No verification internals, no reports
+    - No linkedin_url, verification internals, or reports
     """
     raw_professional = profile.get("professional") or {}
     safe_professional: dict = {}
@@ -39,13 +55,16 @@ def _build_match_profile(profile: dict) -> dict:
         if raw_professional.get("employer_public"):
             safe_professional["employer"] = raw_professional.get("employer")
         safe_professional["education"] = raw_professional.get("education")
-        # Remove None values
+        # Remove None values; linkedin_url intentionally excluded
         safe_professional = {k: v for k, v in safe_professional.items() if v is not None}
+
+    # Compute age from date_of_birth; never return the raw DOB
+    age = profile.get("age") or _age_from_dob(profile.get("date_of_birth"))
 
     return {
         "user_id": profile.get("user_id"),
         "first_name": profile.get("first_name", ""),
-        "age": profile.get("age"),
+        "age": age,
         "gender": profile.get("gender"),
         "city": profile.get("city"),
         "suburb": profile.get("suburb"),
@@ -108,16 +127,21 @@ def _build_introduction_response(row: dict, current_user_id: str) -> dict:
 
 def _fetch_introduction_with_profiles(client, intro_id: str, user_id: str) -> dict | None:
     """Fetch an introduction row and join in both profiles."""
-    # Fetch the introduction (RLS enforces participant access)
-    intro_resp = (
-        client.table("introductions")
-        .select("*")
-        .eq("id", intro_id)
-        .maybe_single()
-        .execute()
-    )
+    from postgrest.exceptions import APIError as PostgRESTError
 
-    if not intro_resp.data:
+    # Fetch the introduction (user-scoped client; RLS enforces participant access)
+    try:
+        intro_resp = (
+            client.table("introductions")
+            .select("*")
+            .eq("id", intro_id)
+            .maybe_single()
+            .execute()
+        )
+    except PostgRESTError:
+        return None
+
+    if intro_resp is None or not intro_resp.data:
         return None
 
     intro = intro_resp.data
@@ -126,13 +150,15 @@ def _fetch_introduction_with_profiles(client, intro_id: str, user_id: str) -> di
     if intro.get("user_a_id") != user_id and intro.get("user_b_id") != user_id:
         return None
 
-    # Fetch profiles for both participants
+    # Fetch profiles for both participants using the service client so that
+    # RLS (auth.uid() = user_id) doesn't block reading the other user's profile.
     user_a_id = intro["user_a_id"]
     user_b_id = intro["user_b_id"]
 
+    service = get_service_client()
     profiles_resp = (
-        client.table("profiles")
-        .select("user_id,first_name,age,gender,city,suburb,country,about,relationship_intention,values,interests,photos,professional")
+        service.table("profiles")
+        .select("user_id,first_name,date_of_birth,gender,city,suburb,country,about,relationship_intention,values,interests,photos,professional")
         .in_("user_id", [user_a_id, user_b_id])
         .execute()
     )
@@ -265,16 +291,21 @@ def submit_decision(
     """
     client = create_user_scoped_client(current_user.token)
 
-    # Fetch the introduction (RLS enforces participation)
-    intro_resp = (
-        client.table("introductions")
-        .select("id,user_a_id,user_b_id,decision_a,decision_b,status")
-        .eq("id", introduction_id)
-        .maybe_single()
-        .execute()
-    )
+    from postgrest.exceptions import APIError as PostgRESTError
 
-    if not intro_resp.data:
+    # Fetch the introduction (RLS enforces participation)
+    try:
+        intro_resp = (
+            client.table("introductions")
+            .select("id,user_a_id,user_b_id,decision_a,decision_b,status")
+            .eq("id", introduction_id)
+            .maybe_single()
+            .execute()
+        )
+    except PostgRESTError:
+        intro_resp = None
+
+    if intro_resp is None or not intro_resp.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": "Introduction not found"}},
@@ -320,7 +351,8 @@ def submit_decision(
 
     # Check for mutual acceptance
     other_decision = intro.get("decision_b") if is_user_a else intro.get("decision_a")
-    if payload.decision == "interested" and other_decision == "interested":
+    going_mutual = payload.decision == "interested" and other_decision == "interested"
+    if going_mutual:
         update_data["status"] = "mutual"
         update_data["mutual_at"] = now
     elif payload.decision == "not_interested":
@@ -340,7 +372,15 @@ def submit_decision(
             detail={"error": {"code": "UPDATE_FAILED", "message": "Failed to record decision"}},
         )
 
-    updated_intro = update_resp.data[0]
+    # On mutual match: idempotently create the conversation (system operation)
+    if going_mutual:
+        from app.routers.conversations import ensure_conversation_for_introduction
+        try:
+            ensure_conversation_for_introduction(introduction_id)
+        except Exception:
+            # Non-fatal: conversation creation failure does not roll back the decision.
+            # The conversation can be created retroactively.
+            pass
 
     # Fetch profiles to build full response
     full = _fetch_introduction_with_profiles(client, introduction_id, current_user.id)

@@ -2,7 +2,9 @@
 
 Security model:
 - User-scoped operations (profile, preferences, owned data): use ``create_user_scoped_client``
-  which sets the user's JWT so PostgreSQL RLS evaluates ``auth.uid()`` correctly.
+  which authenticates with the service role key (so PostgREST trusts the connection) but
+  sets the user's JWT via the Authorization header so PostgreSQL RLS evaluates
+  ``auth.uid()`` correctly. FastAPI has already verified the JWT before this point.
 - System-level operations (admin, matching engine, service tasks): use
   ``get_service_client`` (service-role key, never exposed to frontend).
 """
@@ -23,13 +25,28 @@ def get_supabase_client() -> Client:
     )
 
 
-def create_user_scoped_client(access_token: str) -> Client:
-    """Return a Supabase client with the user's JWT set as the auth header.
+def get_service_client() -> Client:
+    """Return a Supabase client using the service role key.
 
-    This ensures every PostgREST request executes with the user's security
-    context so PostgreSQL RLS can evaluate ``auth.uid()`` against ``user_id``
-    columns.  Without this, RLS policies based on ``auth.uid()`` would see
-    the anon role and block all access.
+    Bypasses RLS entirely — use only for admin/system operations where
+    the service role has been deliberately granted access.
+    """
+    return create_client(
+        supabase_url=settings.supabase_url,
+        supabase_key=settings.supabase_secret_key,
+    )
+
+
+def create_user_scoped_client(access_token: str) -> Client:
+    """Return a Supabase client scoped to a specific user for RLS enforcement.
+
+    Uses the service role key so PostgREST accepts the connection (avoiding
+    PGRST301 JWT cryptographic failures with ES256 tokens on the anon key),
+    then sets the user's JWT as the Authorization context so PostgreSQL RLS
+    evaluates ``auth.uid()`` against ``user_id`` columns correctly.
+
+    FastAPI has already cryptographically verified the access_token before
+    this function is called, so forwarding it to PostgREST is safe.
 
     Args:
         access_token: The Supabase JWT access token from the authenticated user.
@@ -37,7 +54,10 @@ def create_user_scoped_client(access_token: str) -> Client:
     Returns:
         A Supabase client configured with the user's authorization context.
     """
-    client = get_supabase_client()
-    # Set the JWT on the PostgREST sub-client so every query carries it.
+    client = create_client(
+        supabase_url=settings.supabase_url,
+        supabase_key=settings.supabase_secret_key,
+    )
+    # Set the user's JWT so RLS policies see the correct auth.uid().
     client.postgrest.auth(access_token)
     return client

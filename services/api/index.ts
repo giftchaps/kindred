@@ -108,9 +108,50 @@ function serializePreferences(patch: Record<string, any>): Record<string, any> {
   return out
 }
 
+// Deserialize the backend ProfileResponse (snake_case flat) → frontend Profile shape (camelCase nested).
+function deserializeProfile(raw: Record<string, any>): Record<string, any> {
+  const prof = raw.professional ?? {}
+  return {
+    id: raw.id,
+    userId: raw.user_id,
+    firstName: raw.first_name ?? '',
+    lastName: raw.last_name,
+    dateOfBirth: raw.date_of_birth,
+    age: raw.age,
+    gender: raw.gender,
+    nationality: raw.nationality,
+    languages: raw.languages ?? [],
+    location: {
+      country: raw.country ?? '',
+      city: raw.city ?? '',
+      suburb: raw.suburb,
+    },
+    about: raw.about,
+    photos: raw.photos ?? [],
+    professional: {
+      profession: prof.profession ?? '',
+      industry: prof.industry,
+      education: prof.education,
+      qualification: prof.qualification,
+      careerLevel: prof.career_level ?? prof.careerLevel,
+      employer: prof.employer,
+      employerPublic: prof.employer_public ?? prof.employerPublic ?? false,
+      linkedinUrl: prof.linkedin_url ?? prof.linkedinUrl,
+      yearsExperience: prof.years_experience ?? prof.yearsExperience,
+    },
+    relationshipIntention: raw.relationship_intention ?? raw.relationshipIntention,
+    family: raw.family ?? {},
+    lifestyle: raw.lifestyle ?? {},
+    values: raw.values ?? [],
+    interests: raw.interests ?? [],
+    personality: raw.personality ?? {},
+    completeness: raw.completeness ?? 0,
+  }
+}
+
 export const apiProfileService: ProfileService = {
-  get: () => apiFetch(endpoints.profile.get),
-  update: (patch) => apiFetch(endpoints.profile.update, { method: 'PUT', body: serializeProfile(patch as any) }),
+  get: () => apiFetch<Record<string, any>>(endpoints.profile.get).then(deserializeProfile) as any,
+  update: (patch) => apiFetch<Record<string, any>>(endpoints.profile.update, { method: 'PUT', body: serializeProfile(patch as any) }).then(deserializeProfile) as any,
   uploadPhoto: async (file) => {
     const form = new FormData()
     form.append('file', file)
@@ -124,11 +165,38 @@ export const apiPreferenceService: PreferenceService = {
   update: (patch) => apiFetch(endpoints.preferences.update, { method: 'PUT', body: serializePreferences(patch as any) }),
 }
 
+// Map frontend VerificationLayer → backend verification_type value.
+// "profession" is the frontend term; the backend enum uses "professional".
+function serializeVerificationLayer(layer: string): string {
+  return layer === 'profession' ? 'professional' : layer
+}
+
+// Map frontend ProfessionalVerificationMethod → backend method enum values.
+const VERIFICATION_METHOD_MAP: Record<string, string> = {
+  professional_email: 'work_email',
+  registration: 'professional_registration',
+  qualification_document: 'document',
+  // pass-through values that match on both sides
+  linkedin: 'linkedin',
+  manual_review: 'manual_review',
+}
+
+function serializeVerificationMethod(method: string | undefined): string | undefined {
+  if (!method) return undefined
+  return VERIFICATION_METHOD_MAP[method] ?? method
+}
+
 export const apiVerificationService: VerificationService = {
   get: () => apiFetch(endpoints.verification.get),
   summary: () => apiFetch(`${endpoints.verification.get}/summary`),
   start: (layer, method) =>
-    apiFetch(endpoints.verification.start, { method: 'POST', body: { layer, method } }),
+    apiFetch(endpoints.verification.start, {
+      method: 'POST',
+      body: {
+        verification_type: serializeVerificationLayer(layer),
+        method: serializeVerificationMethod(method),
+      },
+    }),
 }
 
 export const apiMatchingService: MatchingService = {
@@ -139,11 +207,48 @@ export const apiMatchingService: MatchingService = {
   history: () => apiFetch(endpoints.matches.history),
 }
 
+function deserializeConversation(raw: Record<string, any>): Record<string, any> {
+  const p = raw.participant ?? {}
+  return {
+    id: raw.id,
+    matchId: raw.match_id ?? raw.introduction_id ?? raw.id,
+    participant: {
+      id: p.id ?? p.user_id ?? '',
+      firstName: p.firstName ?? p.first_name ?? '',
+      photos: p.photos ?? [],
+      professionDisplay: p.professionDisplay ?? p.profession_display ?? p.profession ?? 'Professional',
+      generalLocation: p.generalLocation ?? p.general_location ?? p.city ?? '',
+    },
+    lastMessagePreview: raw.last_message_preview ?? raw.lastMessagePreview,
+    lastMessageAt: raw.last_message_at ?? raw.lastMessageAt,
+    unreadCount: raw.unread_count ?? raw.unreadCount ?? 0,
+  }
+}
+
+function deserializeMessage(raw: Record<string, any>): Record<string, any> {
+  return {
+    id: raw.id,
+    conversationId: raw.conversation_id ?? raw.conversationId,
+    senderId: raw.sender_id ?? raw.senderId,
+    body: raw.body,
+    imageUrl: raw.image_url ?? raw.imageUrl,
+    sentAt: raw.sent_at ?? raw.sentAt,
+    read: raw.read ?? false,
+  }
+}
+
 export const apiMessageService: MessageService = {
-  listConversations: () => apiFetch(endpoints.conversations.list),
-  getMessages: (id) => apiFetch(endpoints.conversations.messages(id)),
+  listConversations: () =>
+    apiFetch<Record<string, any>[]>(endpoints.conversations.list)
+      .then((items) => items.map(deserializeConversation)) as any,
+  getMessages: (id) =>
+    apiFetch<Record<string, any>[]>(endpoints.conversations.messages(id))
+      .then((items) => items.map(deserializeMessage)) as any,
   send: (id, body, imageUrl) =>
-    apiFetch(endpoints.conversations.messages(id), { method: 'POST', body: { body, imageUrl } }),
+    apiFetch<Record<string, any>>(endpoints.conversations.messages(id), {
+      method: 'POST',
+      body: { body, image_url: imageUrl ?? undefined },
+    }).then(deserializeMessage) as any,
 }
 
 export const apiDateService: DateService = {
@@ -174,8 +279,9 @@ export const apiSafetyService: SafetyService = {
 }
 
 export const apiBillingService: BillingService = {
-  getPlans: () => apiFetch(endpoints.subscription.plans),
-  getSubscription: () => apiFetch(endpoints.subscription.get),
+  getPlans: (currency?: string) =>
+    apiFetch(`${endpoints.membership.plans}${currency ? `?currency=${currency}` : ''}`),
+  getSubscription: () => apiFetch(endpoints.membership.me),
   createCheckoutSession: (planId) =>
     apiFetch(endpoints.subscription.checkout, { method: 'POST', body: { planId } }),
 }

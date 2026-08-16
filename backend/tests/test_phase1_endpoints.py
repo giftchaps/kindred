@@ -108,6 +108,7 @@ def _make_supabase_mock(data, is_list=False):
     mock_query.select.return_value = mock_query
     mock_query.eq.return_value = mock_query
     mock_query.update.return_value = mock_query
+    mock_query.upsert.return_value = mock_query
     mock_query.insert.return_value = mock_query
     mock_query.maybe_single.return_value = mock_query
     mock_query.execute.return_value = mock_response
@@ -182,10 +183,15 @@ def test_update_profile_rejects_privilege_escalation():
     assert response.status_code == 422
 
 
-def test_update_profile_rejects_empty_update():
-    with patch("app.main.create_user_scoped_client"):
+def test_update_profile_empty_body_upserts_ok():
+    """An empty patch body is valid — PUT now upserts with just user_id set."""
+    updated_row = _mock_profile_row()
+    mock_client = _make_supabase_mock([updated_row])
+
+    with patch("app.main.create_user_scoped_client", return_value=mock_client):
         response = client.put("/api/v1/profile", json={})
-    assert response.status_code == 422
+
+    assert response.status_code == 200
 
 
 # ---------------------------------------------------------------------------

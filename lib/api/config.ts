@@ -66,6 +66,13 @@ export const endpoints = {
     checkout: '/subscription/checkout',
     plans: '/subscription/plans',
   },
+  membership: {
+    plans: '/membership/plans',
+    me: '/membership/me',
+  },
+  user: {
+    delete: '/user',
+  },
   notifications: {
     list: '/notifications',
     preferences: '/notifications/preferences',

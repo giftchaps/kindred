@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     # Supabase Configuration
     supabase_url: str = Field(default="", alias="SUPABASE_URL")
     supabase_publishable_key: str = Field(default="", alias="SUPABASE_PUBLISHABLE_KEY")
+    supabase_secret_key: str = Field(default="", alias="SUPABASE_SECRET_KEY")
     
     # Frontend Configuration (for CORS)
     frontend_url: str = Field(default="http://localhost:3000", alias="FRONTEND_URL")

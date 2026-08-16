@@ -18,8 +18,9 @@ from datetime import datetime, timezone
 
 from app.services.compatibility import CompatibilityBreakdown, score
 from app.services.eligibility import EligibilityResult, is_eligible_for_matching
+from app.services.entitlements import get_intro_limit
 
-# Maximum introductions per generation run per user (plan-limit scaffold)
+# Fallback maximum when entitlement service is unavailable
 DEFAULT_MAX_INTRODUCTIONS = 1
 
 
@@ -53,6 +54,7 @@ def generate_introductions(
     target_status: dict | None,
     candidate_pool: list[dict],   # list of (profile, prefs, status) dicts
     previously_introduced_ids: set[str],
+    svc_client=None,              # service client for entitlement lookup (None → use default)
 ) -> list[tuple[dict, CompatibilityBreakdown]]:
     """Select and rank candidates for a new introduction.
 
@@ -72,6 +74,15 @@ def generate_introductions(
     eligibility = is_eligible_for_matching(target_status)
     if not eligibility.eligible:
         return []
+
+    # Resolve per-plan introduction limit
+    if svc_client is not None:
+        try:
+            max_introductions = get_intro_limit(svc_client, target_user_id)
+        except Exception:
+            max_introductions = DEFAULT_MAX_INTRODUCTIONS
+    else:
+        max_introductions = DEFAULT_MAX_INTRODUCTIONS
 
     ranked: list[tuple[dict, CompatibilityBreakdown]] = []
 
@@ -111,7 +122,7 @@ def generate_introductions(
     # Sort by overall score descending
     ranked.sort(key=lambda x: x[1].overall_score, reverse=True)
 
-    return ranked[:DEFAULT_MAX_INTRODUCTIONS]
+    return ranked[:max_introductions]
 
 
 def build_introduction_row(

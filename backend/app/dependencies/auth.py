@@ -134,7 +134,11 @@ async def get_authenticated_user(
 
         email: str = decoded.get("email", "")
 
-        return AuthUser(id=user_id, email=email, token=token)
+        # Role is stored in app_metadata by Supabase custom claims
+        app_metadata: dict = decoded.get("app_metadata") or {}
+        role: str = app_metadata.get("role") or decoded.get("role") or "authenticated"
+
+        return AuthUser(id=user_id, email=email, token=token, role=role)
 
     except jwt.ExpiredSignatureError:
         raise HTTPException(

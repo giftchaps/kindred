@@ -29,16 +29,18 @@ export async function supabaseRegister(input: {
 }) {
   const supabase = createClient()
 
-  const redirectTo =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/auth/callback`
-      : `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/callback`
+  // Only set emailRedirectTo when running with a known public origin (production/staging).
+  // In local dev, Supabase rejects localhost redirect URLs unless they're in the
+  // dashboard allowlist, causing a 422. The callback route is still needed for
+  // production — add NEXT_PUBLIC_SITE_URL to .env.local to enable it.
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
+  const redirectTo = siteUrl ? `${siteUrl}/auth/callback` : undefined
 
   const { data, error } = await supabase.auth.signUp({
     email: input.email,
     password: input.password,
     options: {
-      emailRedirectTo: redirectTo,
+      ...(redirectTo ? { emailRedirectTo: redirectTo } : {}),
       data: {
         phone: input.phone,
       },

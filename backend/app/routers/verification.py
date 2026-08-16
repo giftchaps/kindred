@@ -13,6 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.dependencies.auth import AuthUser, get_authenticated_user
+from app.rate_limit import make_rate_limit_dep
 from app.schemas import (
     EligibilityResponse,
     StartVerificationRequest,
@@ -20,6 +21,8 @@ from app.schemas import (
 )
 from app.services.eligibility import is_eligible_for_matching
 from app.supabase_client import create_user_scoped_client
+
+_verif_rate_limit = make_rate_limit_dep(max_calls=5, window_seconds=3600)
 
 router = APIRouter(prefix="/api/v1/verification", tags=["verification"])
 
@@ -71,16 +74,19 @@ def verification_summary(current_user: AuthUser = Depends(get_authenticated_user
     )
 
     rows = response.data or []
+    # "professional" is the DB/backend term; frontend uses "profession"
     summary: dict[str, str] = {
         "email": "not_started",
         "phone": "not_started",
         "identity": "not_started",
-        "professional": "not_started",
+        "profession": "not_started",
     }
     for row in rows:
         vtype = row.get("verification_type")
-        if vtype in summary:
-            summary[vtype] = row.get("status", "not_started")
+        # normalise DB value "professional" → frontend key "profession"
+        key = "profession" if vtype == "professional" else vtype
+        if key in summary:
+            summary[key] = row.get("status", "not_started")
 
     return summary
 
@@ -89,6 +95,7 @@ def verification_summary(current_user: AuthUser = Depends(get_authenticated_user
 def start_verification(
     payload: StartVerificationRequest,
     current_user: AuthUser = Depends(get_authenticated_user),
+    _rl: None = Depends(_verif_rate_limit),
 ) -> dict:
     """Start or restart a verification for the authenticated user.
 
@@ -99,20 +106,27 @@ def start_verification(
     """
     client = create_user_scoped_client(current_user.token)
 
-    existing = (
-        client.table("verification_records")
-        .select("id,status")
-        .eq("user_id", current_user.id)
-        .eq("verification_type", payload.verification_type)
-        .maybe_single()
-        .execute()
-    )
+    from postgrest.exceptions import APIError as PostgRESTError
+
+    try:
+        existing = (
+            client.table("verification_records")
+            .select("id,status")
+            .eq("user_id", current_user.id)
+            .eq("verification_type", payload.verification_type)
+            .maybe_single()
+            .execute()
+        )
+    except PostgRESTError:
+        existing = None
 
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).isoformat()
 
-    if existing.data:
-        current_status = existing.data.get("status", "")
+    existing_data = existing.data if existing is not None else None
+
+    if existing_data:
+        current_status = existing_data.get("status", "")
         if current_status == "verified":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -137,7 +151,7 @@ def start_verification(
         response = (
             client.table("verification_records")
             .update(update_data)
-            .eq("id", existing.data["id"])
+            .eq("id", existing_data["id"])
             .execute()
         )
     else:
@@ -171,15 +185,21 @@ def check_eligibility(current_user: AuthUser = Depends(get_authenticated_user)) 
     """Return the authenticated user's matching eligibility status."""
     client = create_user_scoped_client(current_user.token)
 
-    response = (
-        client.table("member_status")
-        .select("*")
-        .eq("user_id", current_user.id)
-        .maybe_single()
-        .execute()
-    )
+    from postgrest.exceptions import APIError as PostgRESTError
 
-    result = is_eligible_for_matching(response.data)
+    try:
+        response = (
+            client.table("member_status")
+            .select("*")
+            .eq("user_id", current_user.id)
+            .maybe_single()
+            .execute()
+        )
+        status_data = response.data if response is not None else None
+    except PostgRESTError:
+        status_data = None
+
+    result = is_eligible_for_matching(status_data)
 
     return {
         "eligible": result.eligible,

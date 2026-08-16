@@ -276,7 +276,8 @@ class TestVerificationEndpoints:
         assert summary["email"] == "verified"
         assert summary["phone"] == "not_started"
         assert "identity" in summary
-        assert "professional" in summary
+        # frontend canonical key is "profession"; backend normalises "professional" → "profession"
+        assert "profession" in summary
 
     def test_start_verification_requires_method_for_professional(self):
         response = client.post(

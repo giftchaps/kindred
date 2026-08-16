@@ -1,16 +1,88 @@
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, HTTPException, status
+import logging
+import os
+import uuid
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from postgrest.exceptions import APIError as PostgRESTError
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
+from app.rate_limit import limiter
 from app.dependencies.auth import AuthUser, get_authenticated_user
 from app.schemas import PreferencesResponse, PreferencesUpdate, ProfileResponse, ProfileUpdate
-from app.supabase_client import create_user_scoped_client
+from app.supabase_client import create_user_scoped_client, get_service_client
 from app.routers import verification as verification_router
 from app.routers import introductions as introductions_router
+from app.routers import conversations as conversations_router
+from app.routers import safety as safety_router
+from app.routers import dates as dates_router
+from app.routers import admin as admin_router
+from app.routers import membership as membership_router
+
+# ---------------------------------------------------------------------------
+# Structured logging
+# ---------------------------------------------------------------------------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='{"time":"%(asctime)s","level":"%(levelname)s","correlation_id":"%(correlation_id)s","message":"%(message)s"}',
+    datefmt="%Y-%m-%dT%H:%M:%SZ",
+)
+logger = logging.getLogger("kindred")
+
+
+class _CorrelationFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not hasattr(record, "correlation_id"):
+            record.correlation_id = "-"
+        return True
+
+
+for handler in logging.root.handlers:
+    handler.addFilter(_CorrelationFilter())
+
+
+# ---------------------------------------------------------------------------
+# App setup
+# ---------------------------------------------------------------------------
 
 app = FastAPI(title="Kindred API", version="0.1.0")
+app.state.limiter = limiter  # shared instance from app.rate_limit
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+# ---------------------------------------------------------------------------
+# Correlation-ID middleware
+# ---------------------------------------------------------------------------
+
+@app.middleware("http")
+async def correlation_middleware(request: Request, call_next):
+    correlation_id = request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
+    request.state.correlation_id = correlation_id
+    # Inject into logging context via thread-local workaround
+    old_factory = logging.getLogRecordFactory()
+
+    def record_factory(*args, **kwargs):
+        record = old_factory(*args, **kwargs)
+        record.correlation_id = correlation_id
+        return record
+
+    logging.setLogRecordFactory(record_factory)
+    logger.info("request_start method=%s path=%s", request.method, request.url.path)
+    response = await call_next(request)
+    response.headers["X-Correlation-ID"] = correlation_id
+    logger.info(
+        "request_end method=%s path=%s status=%s",
+        request.method, request.url.path, response.status_code,
+    )
+    logging.setLogRecordFactory(old_factory)
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -22,6 +94,12 @@ app.add_middleware(
 
 app.include_router(verification_router.router)
 app.include_router(introductions_router.router)
+app.include_router(conversations_router.router)
+app.include_router(safety_router.router)
+app.include_router(safety_router.reports_router)
+app.include_router(dates_router.router)
+app.include_router(admin_router.router)
+app.include_router(membership_router.router)
 
 
 # ---------------------------------------------------------------------------
@@ -31,6 +109,69 @@ app.include_router(introductions_router.router)
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Account deletion
+# ---------------------------------------------------------------------------
+
+@app.delete("/api/v1/user", status_code=status.HTTP_200_OK)
+def delete_account(current_user: AuthUser = Depends(get_authenticated_user)) -> dict:
+    """Permanently delete the authenticated user's account and all associated data.
+
+    Cascading FK deletes handle: profiles, preferences, verification_records,
+    introductions, conversations, messages, blocks, reports, date plans, feedback.
+    The Supabase Auth user is then deleted via the Admin API so the email
+    address is freed up.
+
+    This action is irreversible. The caller must be the account owner.
+    """
+    user_id = current_user.id
+
+    # 1. Delete profile row — cascades remove most child data via FK on delete cascade
+    svc = get_service_client()
+    try:
+        svc.table("profiles").delete().eq("user_id", user_id).execute()
+    except PostgRESTError:
+        pass  # Profile may not exist yet; continue to auth deletion
+
+    # 2. Delete preferences row (separate cascade root)
+    try:
+        svc.table("preferences").delete().eq("user_id", user_id).execute()
+    except PostgRESTError:
+        pass
+
+    # 3. Delete the Supabase Auth user via Admin REST API
+    supabase_url = (settings.supabase_url or os.getenv("SUPABASE_URL", "")).rstrip("/")
+    secret_key = settings.supabase_secret_key or os.getenv("SUPABASE_SECRET_KEY", "")
+
+    if supabase_url and secret_key:
+        try:
+            with httpx.Client(timeout=15.0) as http:
+                resp = http.delete(
+                    f"{supabase_url}/auth/v1/admin/users/{user_id}",
+                    headers={
+                        "Authorization": f"Bearer {secret_key}",
+                        "apikey": secret_key,
+                    },
+                )
+                if resp.status_code not in (200, 204):
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail={
+                            "error": {
+                                "code": "AUTH_DELETE_FAILED",
+                                "message": f"Auth user deletion returned {resp.status_code}",
+                            }
+                        },
+                    )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={"error": {"code": "AUTH_DELETE_FAILED", "message": str(exc)}},
+            ) from exc
+
+    return {"ok": True, "deleted_user_id": user_id}
 
 
 # ---------------------------------------------------------------------------
@@ -93,15 +234,21 @@ def get_profile(current_user: AuthUser = Depends(get_authenticated_user)) -> dic
     """
     client = create_user_scoped_client(current_user.token)
 
-    response = (
-        client.table("profiles")
-        .select("*")
-        .eq("user_id", current_user.id)
-        .maybe_single()
-        .execute()
-    )
+    try:
+        response = (
+            client.table("profiles")
+            .select("*")
+            .eq("user_id", current_user.id)
+            .maybe_single()
+            .execute()
+        )
+    except PostgRESTError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "NOT_FOUND", "message": "Profile not found"}},
+        )
 
-    if not response.data:
+    if response is None or not response.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": "Profile not found"}},
@@ -115,73 +262,76 @@ def update_profile(
     payload: ProfileUpdate,
     current_user: AuthUser = Depends(get_authenticated_user),
 ) -> dict:
-    """Update the authenticated user's profile.
+    """Create or update the authenticated user's profile (upsert).
 
     Only fields explicitly listed in ``ProfileUpdate`` are accepted — Pydantic
     ``extra="forbid"`` rejects any additional fields including privilege-
     escalation attempts (``is_admin``, ``verification_status``, etc.).
 
+    Uses upsert so onboarding (first call) and subsequent edits both work
+    without the client needing to know whether a row exists yet.
+    ``user_id`` is always taken from the verified JWT — never from the client.
+
     Uses a user-scoped Supabase client so RLS enforces ownership at the
     database level (defense-in-depth beyond FastAPI authorization).
     """
-    update_data: dict = {}
+    upsert_data: dict = {"user_id": current_user.id}
 
     if payload.first_name is not None:
-        update_data["first_name"] = payload.first_name
+        upsert_data["first_name"] = payload.first_name
     if payload.last_name is not None:
-        update_data["last_name"] = payload.last_name
+        upsert_data["last_name"] = payload.last_name
     if payload.date_of_birth is not None:
-        update_data["date_of_birth"] = payload.date_of_birth.isoformat()
+        upsert_data["date_of_birth"] = payload.date_of_birth.isoformat()
     if payload.gender is not None:
-        update_data["gender"] = payload.gender
+        upsert_data["gender"] = payload.gender
     if payload.nationality is not None:
-        update_data["nationality"] = payload.nationality
+        upsert_data["nationality"] = payload.nationality
     if payload.country is not None:
-        update_data["country"] = payload.country
+        upsert_data["country"] = payload.country
     if payload.city is not None:
-        update_data["city"] = payload.city
+        upsert_data["city"] = payload.city
     if payload.suburb is not None:
-        update_data["suburb"] = payload.suburb
+        upsert_data["suburb"] = payload.suburb
     if payload.languages is not None:
-        update_data["languages"] = payload.languages
+        upsert_data["languages"] = payload.languages
     if payload.about is not None:
-        update_data["about"] = payload.about
+        upsert_data["about"] = payload.about
     if payload.relationship_intention is not None:
-        update_data["relationship_intention"] = payload.relationship_intention
+        upsert_data["relationship_intention"] = payload.relationship_intention
     if payload.family is not None:
-        update_data["family"] = payload.family
+        upsert_data["family"] = payload.family
     if payload.lifestyle is not None:
-        update_data["lifestyle"] = payload.lifestyle
+        upsert_data["lifestyle"] = payload.lifestyle
     if payload.values is not None:
-        update_data["values"] = payload.values
+        upsert_data["values"] = payload.values
     if payload.interests is not None:
-        update_data["interests"] = payload.interests
+        upsert_data["interests"] = payload.interests
     if payload.personality is not None:
-        update_data["personality"] = payload.personality
+        upsert_data["personality"] = payload.personality
     if payload.photos is not None:
-        update_data["photos"] = payload.photos
+        upsert_data["photos"] = payload.photos
     if payload.professional is not None:
-        update_data["professional"] = payload.professional.model_dump(exclude_none=True)
-
-    if not update_data:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"error": {"code": "EMPTY_UPDATE", "message": "No valid fields to update"}},
-        )
+        upsert_data["professional"] = payload.professional.model_dump(exclude_none=True)
 
     client = create_user_scoped_client(current_user.token)
 
-    response = (
-        client.table("profiles")
-        .update(update_data)
-        .eq("user_id", current_user.id)
-        .execute()
-    )
+    try:
+        response = (
+            client.table("profiles")
+            .upsert(upsert_data, on_conflict="user_id")
+            .execute()
+        )
+    except PostgRESTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": {"code": "UPSERT_FAILED", "message": str(exc)}},
+        )
 
     if not response.data:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": {"code": "NOT_FOUND", "message": "Profile not found — create it first"}},
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": {"code": "UPSERT_FAILED", "message": "Profile upsert returned no data"}},
         )
 
     return _map_profile(response.data[0])
@@ -282,15 +432,21 @@ def get_preferences(current_user: AuthUser = Depends(get_authenticated_user)) ->
     """Fetch the authenticated user's partner preferences."""
     client = create_user_scoped_client(current_user.token)
 
-    response = (
-        client.table("preferences")
-        .select("*")
-        .eq("user_id", current_user.id)
-        .maybe_single()
-        .execute()
-    )
+    try:
+        response = (
+            client.table("preferences")
+            .select("*")
+            .eq("user_id", current_user.id)
+            .maybe_single()
+            .execute()
+        )
+    except PostgRESTError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "NOT_FOUND", "message": "Preferences not found"}},
+        )
 
-    if not response.data:
+    if response is None or not response.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": "Preferences not found"}},
@@ -304,59 +460,60 @@ def update_preferences(
     payload: PreferencesUpdate,
     current_user: AuthUser = Depends(get_authenticated_user),
 ) -> dict:
-    """Update the authenticated user's partner preferences."""
-    update_data: dict = {}
+    """Create or update the authenticated user's partner preferences (upsert).
 
-    if payload.age_range is not None:
-        update_data["age_range"] = payload.age_range
-    if payload.gender_preference is not None:
-        update_data["gender_preference"] = payload.gender_preference
-    if payload.relationship_intention is not None:
-        update_data["relationship_intention"] = payload.relationship_intention
-    if payload.max_distance_km is not None:
-        update_data["max_distance_km"] = payload.max_distance_km
-    if payload.geographic_mode is not None:
-        update_data["geographic_mode"] = payload.geographic_mode
+    Uses upsert so onboarding (first call) and subsequent edits both work
+    without the client needing to know whether a row exists yet.
+    ``user_id`` is always taken from the verified JWT — never from the client.
+    """
+    upsert_data: dict = {
+        "user_id": current_user.id,
+        "age_range": payload.age_range or [18, 45],
+        "gender_preference": payload.gender_preference or [],
+        "relationship_intention": payload.relationship_intention or [],
+        "max_distance_km": payload.max_distance_km or 100,
+        "geographic_mode": payload.geographic_mode or "local",
+    }
+
     if payload.nationality is not None:
-        update_data["nationality"] = payload.nationality.model_dump()
+        upsert_data["nationality"] = payload.nationality.model_dump()
     if payload.religion is not None:
-        update_data["religion"] = payload.religion.model_dump()
+        upsert_data["religion"] = payload.religion.model_dump()
     if payload.education is not None:
-        update_data["education"] = payload.education.model_dump()
+        upsert_data["education"] = payload.education.model_dump()
     if payload.profession is not None:
-        update_data["profession"] = payload.profession.model_dump()
+        upsert_data["profession"] = payload.profession.model_dump()
     if payload.lifestyle is not None:
-        update_data["lifestyle"] = payload.lifestyle.model_dump()
+        upsert_data["lifestyle"] = payload.lifestyle.model_dump()
     if payload.family_plans is not None:
-        update_data["family_plans"] = payload.family_plans.model_dump()
+        upsert_data["family_plans"] = payload.family_plans.model_dump()
     if payload.children is not None:
-        update_data["children"] = payload.children.model_dump()
+        upsert_data["children"] = payload.children.model_dump()
     if payload.smoking is not None:
-        update_data["smoking"] = payload.smoking.model_dump()
+        upsert_data["smoking"] = payload.smoking.model_dump()
     if payload.drinking is not None:
-        update_data["drinking"] = payload.drinking.model_dump()
+        upsert_data["drinking"] = payload.drinking.model_dump()
     if payload.values is not None:
-        update_data["values"] = payload.values.model_dump()
-
-    if not update_data:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"error": {"code": "EMPTY_UPDATE", "message": "No valid fields to update"}},
-        )
+        upsert_data["values"] = payload.values.model_dump()
 
     client = create_user_scoped_client(current_user.token)
 
-    response = (
-        client.table("preferences")
-        .update(update_data)
-        .eq("user_id", current_user.id)
-        .execute()
-    )
+    try:
+        response = (
+            client.table("preferences")
+            .upsert(upsert_data, on_conflict="user_id")
+            .execute()
+        )
+    except PostgRESTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": {"code": "UPSERT_FAILED", "message": str(exc)}},
+        )
 
     if not response.data:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": {"code": "NOT_FOUND", "message": "Preferences not found — create them first"}},
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": {"code": "UPSERT_FAILED", "message": "Preferences upsert returned no data"}},
         )
 
     return _map_preferences(response.data[0])

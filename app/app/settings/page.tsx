@@ -50,6 +50,28 @@ export default function SettingsPage() {
 }
 
 function AccountSection({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+  const [deleting, setDeleting] = React.useState(false)
+  const [confirmDelete, setConfirmDelete] = React.useState(false)
+
+  async function handleDeleteAccount() {
+    if (!confirmDelete) {
+      setConfirmDelete(true)
+      return
+    }
+    setDeleting(true)
+    try {
+      const { apiFetch } = await import("@/lib/api/http")
+      const { endpoints } = await import("@/lib/api/config")
+      await apiFetch(endpoints.user.delete, { method: "DELETE" })
+      toast({ title: "Account deleted", description: "Your account has been permanently removed.", variant: "info" })
+      onSignOut()
+    } catch {
+      toast({ title: "Deletion failed", description: "Please contact support if this continues.", variant: "error" })
+      setDeleting(false)
+      setConfirmDelete(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <Card>
@@ -112,14 +134,27 @@ function AccountSection({ email, onSignOut }: { email: string; onSignOut: () => 
             Permanently remove your profile, matches, and messages. This cannot be undone.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <Button
-            variant="outline"
-            className="border-destructive/50 bg-transparent text-destructive hover:bg-destructive/5"
-            onClick={() => toast({ title: "Are you sure?", description: "Contact concierge to complete deactivation.", variant: "error" })}
-          >
-            Deactivate my account
-          </Button>
+        <CardContent className="space-y-3">
+          {confirmDelete && !deleting && (
+            <p className="text-sm text-destructive">
+              This will permanently delete all your data. Click again to confirm.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-3">
+            <Button
+              variant="outline"
+              className="border-destructive/50 bg-transparent text-destructive hover:bg-destructive/5"
+              onClick={handleDeleteAccount}
+              disabled={deleting}
+            >
+              {deleting ? "Deleting…" : confirmDelete ? "Confirm permanent deletion" : "Deactivate my account"}
+            </Button>
+            {confirmDelete && !deleting && (
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </Button>
+            )}
+          </div>
         </CardContent>
       </Card>
     </div>

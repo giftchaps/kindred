@@ -9,6 +9,7 @@ import { mutate } from "swr"
 import { Send, ArrowLeft, CalendarHeart, ShieldAlert } from "lucide-react"
 import { useConversations, useMessages } from "@/lib/hooks"
 import { useSession } from "@/lib/session"
+import { useRealtimeMessages } from "@/lib/supabase/realtime"
 import { services } from "@/services"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -125,6 +126,9 @@ function Thread({ conversation, onBack }: { conversation: Conversation; onBack: 
   const [draft, setDraft] = React.useState("")
   const [sending, setSending] = React.useState(false)
   const scrollRef = React.useRef<HTMLDivElement>(null)
+
+  // Subscribe to live message events for this conversation
+  useRealtimeMessages(conversation.id)
 
   React.useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })

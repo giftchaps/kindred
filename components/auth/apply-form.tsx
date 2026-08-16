@@ -167,7 +167,7 @@ export function ApplyForm() {
       </div>
 
       <label className="flex items-start gap-3 text-sm leading-relaxed text-muted-foreground">
-        <Checkbox checked={agree} onCheckedChange={(v) => setAgree(Boolean(v))} className="mt-0.5" />
+        <Checkbox checked={agree} onCheckedChange={(v) => setAgree(Boolean(v))} className="mt-0.5" aria-label="I agree to community standards and verification requirement" />
         <span>
           I agree to Kindred&apos;s community standards and understand that membership requires
           identity and professional verification.
