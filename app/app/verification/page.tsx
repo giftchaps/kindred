@@ -92,7 +92,11 @@ export default function VerificationPage() {
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
       if (!user?.email) throw new Error("No email on account")
-      const { error } = await supabase.auth.signInWithOtp({ email: user.email })
+      // shouldCreateUser: false — we only want to verify, not create a new account
+      const { error } = await supabase.auth.signInWithOtp({
+        email: user.email,
+        options: { shouldCreateUser: false },
+      })
       if (error) throw new Error(error.message)
       toast({ title: "Code sent", description: `Check ${user.email} for your 6-digit code.`, variant: "success" })
       setStep("verify")
