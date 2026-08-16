@@ -67,20 +67,20 @@ export function useGeolocation(): UseGeolocationReturn {
           if (result.state === "granted") {
             // Already granted — silently fetch a fix
             requestLocation()
-          } else if (result.state === "prompt") {
-            // Will prompt — set to idle so the banner can ask the user
-            setState("idle")
-          } else {
-            // denied
+          } else if (result.state === "denied") {
             setState("denied")
+          } else {
+            // "prompt" — show the banner so user can choose
+            setState("idle")
           }
         })
         .catch(() => {
-          // Permissions API unsupported; attempt directly
-          requestLocation()
+          // Permissions API unsupported; show banner
+          setState("idle")
         })
     } else {
-      requestLocation()
+      // No Permissions API — show the banner
+      setState("idle")
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

@@ -5,12 +5,17 @@ import { ShieldCheck, Mail, Phone, BadgeCheck, Briefcase, Check, Clock, X, Chevr
 import { useVerification } from "@/lib/hooks"
 import { services } from "@/services"
 import { toast } from "@/components/ui/toast"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogBody, DialogFooter } from "@/components/ui/dialog"
 import { ChoiceGroup } from "@/components/ui/choice"
 import { OtpInput } from "@/components/auth/otp-input"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { createClient } from "@/lib/supabase/client"
+import { apiFetch } from "@/lib/api/http"
+import { endpoints } from "@/lib/api/config"
 import type { VerificationLayer, VerificationStatus, ProfessionalVerificationMethod, VerificationItem } from "@/types"
 
 const LAYERS: {
@@ -51,10 +56,17 @@ const PROFESSION_METHODS: { value: ProfessionalVerificationMethod; label: string
   { value: "qualification_document", label: "Qualification document", description: "Upload a degree or certificate." },
 ]
 
+// Email verification: step 1 = send OTP, step 2 = enter OTP
+// Phone verification: step 1 = enter phone number, step 2 = enter OTP
+// Identity / Profession: single step → submit for admin review
+type DialogStep = "send" | "verify"
+
 export default function VerificationPage() {
   const { data: items, mutate } = useVerification()
   const [active, setActive] = React.useState<VerificationLayer | null>(null)
+  const [step, setStep] = React.useState<DialogStep>("send")
   const [otp, setOtp] = React.useState("")
+  const [phone, setPhone] = React.useState("")
   const [method, setMethod] = React.useState<ProfessionalVerificationMethod>("professional_email")
   const [pending, setPending] = React.useState(false)
 
@@ -66,22 +78,102 @@ export default function VerificationPage() {
 
   const verifiedCount = items?.filter((i) => i.status === "verified").length ?? 0
 
-  async function complete() {
+  function openLayer(layer: VerificationLayer) {
+    setActive(layer)
+    setStep("send")
+    setOtp("")
+    setPhone("")
+  }
+
+  // Step 1 for email: send OTP via Supabase Auth
+  async function sendEmailOtp() {
+    setPending(true)
+    try {
+      const supabase = createClient()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user?.email) throw new Error("No email on account")
+      const { error } = await supabase.auth.signInWithOtp({ email: user.email })
+      if (error) throw new Error(error.message)
+      toast({ title: "Code sent", description: `Check ${user.email} for your 6-digit code.`, variant: "success" })
+      setStep("verify")
+    } catch (err: unknown) {
+      toast({ title: "Couldn't send code", description: err instanceof Error ? err.message : "Please try again.", variant: "error" })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  // Step 2 for email: verify OTP via Supabase Auth, then backend confirms against Supabase Auth record
+  async function verifyEmailOtp() {
+    setPending(true)
+    try {
+      const supabase = createClient()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user?.email) throw new Error("No email on account")
+      const { error } = await supabase.auth.verifyOtp({ email: user.email, token: otp, type: "email" })
+      if (error) throw new Error(error.message)
+      // Backend independently checks Supabase Auth email_confirmed_at before writing "verified"
+      await apiFetch(`${endpoints.verification.confirmOtp}?layer=email`, { method: "POST" })
+      await mutate()
+      toast({ title: "Email verified", variant: "success" })
+      setActive(null)
+    } catch (err: unknown) {
+      toast({ title: "Incorrect code", description: err instanceof Error ? err.message : "Please check the code and try again.", variant: "error" })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  // Step 1 for phone: send SMS OTP via Supabase Auth
+  async function sendPhoneOtp() {
+    setPending(true)
+    try {
+      const supabase = createClient()
+      const normalized = phone.trim().startsWith("+") ? phone.trim() : `+${phone.trim()}`
+      const { error } = await supabase.auth.signInWithOtp({ phone: normalized })
+      if (error) throw new Error(error.message)
+      toast({ title: "Code sent", description: `Check your messages at ${normalized}.`, variant: "success" })
+      setStep("verify")
+    } catch (err: unknown) {
+      toast({ title: "Couldn't send code", description: err instanceof Error ? err.message : "Please try again.", variant: "error" })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  // Step 2 for phone: verify OTP, then backend confirms against Supabase Auth record
+  async function verifyPhoneOtp() {
+    setPending(true)
+    try {
+      const supabase = createClient()
+      const normalized = phone.trim().startsWith("+") ? phone.trim() : `+${phone.trim()}`
+      const { error } = await supabase.auth.verifyOtp({ phone: normalized, token: otp, type: "sms" })
+      if (error) throw new Error(error.message)
+      // Backend independently checks Supabase Auth phone_confirmed_at before writing "verified"
+      await apiFetch(`${endpoints.verification.confirmOtp}?layer=phone`, { method: "POST" })
+      await mutate()
+      toast({ title: "Phone verified", variant: "success" })
+      setActive(null)
+    } catch (err: unknown) {
+      toast({ title: "Incorrect code", description: err instanceof Error ? err.message : "Please check the code and try again.", variant: "error" })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  // Identity and Profession: submit for admin review
+  async function submitForReview() {
     if (!active) return
     setPending(true)
     try {
       await services.verification.start(active, active === "profession" ? method : undefined)
       await mutate()
       toast({
-        title: active === "identity" || active === "profession" ? "Submitted for review" : "Verified",
-        description:
-          active === "identity" || active === "profession"
-            ? "We'll notify you once our team confirms this — usually within a day."
-            : "That layer is now confirmed on your profile.",
+        title: "Submitted for review",
+        description: "We'll notify you once our team confirms this — usually within a day.",
         variant: "success",
       })
       setActive(null)
-      setOtp("")
     } finally {
       setPending(false)
     }
@@ -142,7 +234,7 @@ export default function VerificationPage() {
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{body}</p>
                 </div>
                 {actionable ? (
-                  <Button variant="outline" className="shrink-0 bg-transparent" onClick={() => setActive(layer)}>
+                  <Button variant="outline" className="shrink-0 bg-transparent" onClick={() => openLayer(layer)}>
                     {status === "not_started" ? "Verify" : "Retry"}
                   </Button>
                 ) : null}
@@ -152,59 +244,123 @@ export default function VerificationPage() {
         })}
       </div>
 
-      <Dialog open={active !== null} onOpenChange={(o) => !o && setActive(null)}>
-        {active && (
-          <>
-            <DialogHeader>
-              <DialogTitle>Verify {active === "profession" ? "your profession" : active}</DialogTitle>
-              <DialogDescription>
-                {active === "email" && "We'll send a 6-digit code to your account email."}
-                {active === "phone" && "We'll text a 6-digit code to your phone."}
-                {active === "identity" &&
-                  "In the real app this launches a secure liveness + document capture. For this demo we simulate submission for review."}
-                {active === "profession" && "Choose how you'd like to confirm your professional standing."}
-              </DialogDescription>
-            </DialogHeader>
+      {/* Email dialog */}
+      <Dialog open={active === "email"} onOpenChange={(o) => !o && setActive(null)}>
+        <DialogHeader>
+          <DialogTitle>Verify your email</DialogTitle>
+          <DialogDescription>
+            {step === "send"
+              ? "We'll send a 6-digit code to the email on your account."
+              : "Enter the code we emailed you. It expires in 10 minutes."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {step === "verify" && (
+            <div className="py-2">
+              <OtpInput value={otp} onChange={setOtp} />
+            </div>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setActive(null)}>Cancel</Button>
+          {step === "send" ? (
+            <Button onClick={sendEmailOtp} disabled={pending}>
+              {pending ? "Sending…" : "Send code"}
+            </Button>
+          ) : (
+            <Button onClick={verifyEmailOtp} disabled={pending || otp.length !== 6}>
+              {pending ? "Verifying…" : "Confirm"}
+            </Button>
+          )}
+        </DialogFooter>
+      </Dialog>
 
-            <DialogBody>
-              {(active === "email" || active === "phone") && (
-                <div className="py-2">
-                  <OtpInput value={otp} onChange={setOtp} />
-                  <p className="mt-3 text-center text-xs text-muted-foreground">Demo code: any 6 digits</p>
-                </div>
-              )}
+      {/* Phone dialog */}
+      <Dialog open={active === "phone"} onOpenChange={(o) => !o && setActive(null)}>
+        <DialogHeader>
+          <DialogTitle>Verify your phone</DialogTitle>
+          <DialogDescription>
+            {step === "send"
+              ? "Enter your mobile number with country code (e.g. +263771234567)."
+              : "Enter the 6-digit code we sent by SMS."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {step === "send" ? (
+            <div className="space-y-2 py-2">
+              <Label htmlFor="phone-input">Phone number</Label>
+              <Input
+                id="phone-input"
+                type="tel"
+                placeholder="+263771234567"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                autoFocus
+              />
+            </div>
+          ) : (
+            <div className="py-2">
+              <OtpInput value={otp} onChange={setOtp} />
+            </div>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setActive(null)}>Cancel</Button>
+          {step === "send" ? (
+            <Button onClick={sendPhoneOtp} disabled={pending || phone.trim().length < 7}>
+              {pending ? "Sending…" : "Send code"}
+            </Button>
+          ) : (
+            <Button onClick={verifyPhoneOtp} disabled={pending || otp.length !== 6}>
+              {pending ? "Verifying…" : "Confirm"}
+            </Button>
+          )}
+        </DialogFooter>
+      </Dialog>
 
-              {active === "profession" && (
-                <ChoiceGroup
-                  options={PROFESSION_METHODS}
-                  value={[method]}
-                  onChange={(v) => setMethod((v[0] ?? "professional_email") as ProfessionalVerificationMethod)}
-                />
-              )}
+      {/* Identity dialog */}
+      <Dialog open={active === "identity"} onOpenChange={(o) => !o && setActive(null)}>
+        <DialogHeader>
+          <DialogTitle>Government identity</DialogTitle>
+          <DialogDescription>
+            Your submission goes to our review team. We verify it manually — your ID is never shown to other members.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-secondary/50 py-8 text-center">
+            <BadgeCheck className="size-10 text-gold" />
+            <p className="max-w-xs text-sm text-muted-foreground">
+              Secure capture provided by our identity partner. Submit to begin — our team will review within 24 hours.
+            </p>
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setActive(null)}>Cancel</Button>
+          <Button onClick={submitForReview} disabled={pending}>
+            {pending ? "Submitting…" : "Submit for review"}
+          </Button>
+        </DialogFooter>
+      </Dialog>
 
-              {active === "identity" && (
-                <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-secondary/50 py-8 text-center">
-                  <BadgeCheck className="size-10 text-gold" />
-                  <p className="max-w-xs text-sm text-muted-foreground">
-                    Secure capture provided by our identity partner. Your ID is never shown to other members.
-                  </p>
-                </div>
-              )}
-            </DialogBody>
-
-            <DialogFooter>
-              <Button variant="ghost" onClick={() => setActive(null)}>
-                Cancel
-              </Button>
-              <Button
-                onClick={complete}
-                disabled={pending || ((active === "email" || active === "phone") && otp.length !== 6)}
-              >
-                {pending ? "Submitting…" : active === "identity" || active === "profession" ? "Submit for review" : "Confirm"}
-              </Button>
-            </DialogFooter>
-          </>
-        )}
+      {/* Profession dialog */}
+      <Dialog open={active === "profession"} onOpenChange={(o) => !o && setActive(null)}>
+        <DialogHeader>
+          <DialogTitle>Professional standing</DialogTitle>
+          <DialogDescription>Choose how you'd like to confirm your professional standing.</DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <ChoiceGroup
+            options={PROFESSION_METHODS}
+            value={[method]}
+            onChange={(v) => setMethod((v[0] ?? "professional_email") as ProfessionalVerificationMethod)}
+          />
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setActive(null)}>Cancel</Button>
+          <Button onClick={submitForReview} disabled={pending}>
+            {pending ? "Submitting…" : "Submit for review"}
+          </Button>
+        </DialogFooter>
       </Dialog>
     </div>
   )

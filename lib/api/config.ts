@@ -40,6 +40,7 @@ export const endpoints = {
   verification: {
     get: '/verification',
     start: '/verification/start',
+    confirmOtp: '/verification/confirm-otp',
   },
   matches: {
     list: '/introductions',

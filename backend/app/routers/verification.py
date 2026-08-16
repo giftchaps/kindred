@@ -180,6 +180,108 @@ def start_verification(
     return _map_record(response.data[0])
 
 
+@router.post("/confirm-otp", response_model=VerificationRecordResponse)
+def confirm_otp_verification(
+    layer: str,
+    current_user: AuthUser = Depends(get_authenticated_user),
+) -> dict:
+    """Mark email or phone as verified after the client confirms a Supabase OTP.
+
+    Security: user_id comes from the verified JWT (unforgeable). The backend
+    independently checks Supabase Auth to confirm the email/phone is actually
+    confirmed before writing 'verified' status — the client cannot self-grant
+    verification by calling this endpoint without a real OTP having been confirmed.
+
+    Only 'email' and 'phone' are accepted — identity and profession require admin review.
+    """
+    from postgrest.exceptions import APIError as PostgRESTError
+    from app.supabase_client import get_service_client
+    import os, httpx
+
+    if layer not in ("email", "phone"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": {"code": "INVALID_LAYER", "message": "Only email and phone can be self-confirmed"}},
+        )
+
+    # Independently verify the Supabase Auth user record
+    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    secret_key = os.getenv("SUPABASE_SECRET_KEY", "")
+
+    confirmed = False
+    if supabase_url and secret_key:
+        try:
+            with httpx.Client(timeout=10.0) as http:
+                resp = http.get(
+                    f"{supabase_url}/auth/v1/admin/users/{current_user.id}",
+                    headers={"Authorization": f"Bearer {secret_key}", "apikey": secret_key},
+                )
+                if resp.status_code == 200:
+                    user_data = resp.json()
+                    if layer == "email":
+                        confirmed = bool(user_data.get("email_confirmed_at"))
+                    else:
+                        confirmed = bool(user_data.get("phone_confirmed_at"))
+        except Exception:
+            pass
+
+    if not confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"code": "NOT_CONFIRMED", "message": f"{layer.title()} has not been confirmed in Supabase Auth yet"}},
+        )
+
+    from datetime import datetime, timezone
+    svc = get_service_client()
+    now = datetime.now(timezone.utc).isoformat()
+
+    # Map frontend layer name to backend verification_type
+    vtype = "email" if layer == "email" else "phone"
+
+    try:
+        existing = (
+            svc.table("verification_records")
+            .select("id,status")
+            .eq("user_id", current_user.id)
+            .eq("verification_type", vtype)
+            .maybe_single()
+            .execute()
+        )
+        existing_data = existing.data if existing else None
+    except PostgRESTError:
+        existing_data = None
+
+    if existing_data:
+        if existing_data.get("status") == "verified":
+            return _map_record(existing_data | {"updated_at": now, "reviewed_at": now, "created_at": now})
+        response = (
+            svc.table("verification_records")
+            .update({"status": "verified", "reviewed_at": now, "updated_at": now})
+            .eq("id", existing_data["id"])
+            .execute()
+        )
+    else:
+        response = (
+            svc.table("verification_records")
+            .insert({
+                "user_id": current_user.id,
+                "verification_type": vtype,
+                "status": "verified",
+                "submitted_at": now,
+                "reviewed_at": now,
+            })
+            .execute()
+        )
+
+    if not response.data:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": {"code": "OPERATION_FAILED", "message": "Failed to confirm verification"}},
+        )
+
+    return _map_record(response.data[0])
+
+
 @router.get("/eligibility", response_model=EligibilityResponse)
 def check_eligibility(current_user: AuthUser = Depends(get_authenticated_user)) -> dict:
     """Return the authenticated user's matching eligibility status."""
